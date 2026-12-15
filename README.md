@@ -3,7 +3,7 @@
 These Python tools edit a *Probably Stolen* save:
 
 - `add_credits.py` adds or removes credits.
-- `upgrade_water.py` upgrades eligible bottles, pitchers, and jugs to High-Quality Water.
+- `upgrade_water.py` upgrades eligible bottles, pitchers, jugs, and water tanks to High-Quality Water.
 - `recharge_cells.py` fills standard, Mk. II, and self-charging energy cells to their saved capacity, whether loose or installed. It also repairs stale charge sprites, including on cells already filled by an older version. It leaves sold cells and disposable batteries alone.
 - `remove_heat.py` removes heat from stolen items, whether they are loose, stored, or installed. It clears them the same way the game does when heat runs out, and leaves sold items alone.
 

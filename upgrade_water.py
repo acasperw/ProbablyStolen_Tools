@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Upgrade filled water containers in a Probably Stolen save.
 
-- By default, bottles whose actual purity is below High-Quality get a
+- By default, eligible containers whose actual purity is below High-Quality get a
   High-Quality liquid mix (same total volume) plus High-Quality labels/conditions.
 - --pure-water instead targets the game's Pure Water tier (99.9%+ purity).
-- Bottles whose actual purity is already High-Quality but whose label is not
+- Eligible containers whose actual purity is already High-Quality but whose label is not
   only get their labels/conditions fixed.
-- Bottles, pitchers and jugs are upgraded. Vending machine/fountain stock,
+- Bottles, pitchers, jugs and water tanks are upgraded. Vending machine/fountain stock,
   containers sitting inside a machine (e.g. a jug in the water purifier),
   empty containers, rations, non-water liquids and water above the selected
   tier keep their liquid.
@@ -48,7 +48,7 @@ PART_PREFIX = "CURRENT_PART_"
 SOLD_FIELD = "soldInvJSON"
 VENDING_FIELDS = {"vendingMachineInvJSON", "vendingFountainInvJSON"}
 LABEL_KEYS = ("publicDisplay", "actualDisplay", "fakeCondition", "realCondition")
-WATER_CONTAINER_IDENTIFIER = re.compile(r"(bottled_water|water_pitcher|water_jug)$")
+WATER_CONTAINER_IDENTIFIER = re.compile(r"(bottled_water|water_pitcher|water_jug|water_tank)$")
 # Anything holding an item that does not match this (a machine, a bay of machines, ...) excludes it.
 STORAGE_HOLDER_IDENTIFIER = re.compile(r"(save_bag|storage_bay|storage_bay_large|smuggler_bay|backpack)$")
 NUMERIC_KEY = re.compile(r'([{,]\s*)(-?\d+)(\s*:)')
@@ -218,7 +218,7 @@ def plan_changes(store, template, pure_water=False):
         if field in VENDING_FIELDS:
             skip_reason = f"in {field}"
         elif not WATER_CONTAINER_IDENTIFIER.search(item["identifier"]):
-            skip_reason = "not a bottle, pitcher or jug"
+            skip_reason = "not a bottle, pitcher, jug or water tank"
         elif machine:
             skip_reason = f"inside {machine}"
         elif total == 0:
