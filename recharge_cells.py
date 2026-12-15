@@ -135,7 +135,7 @@ def game_running():
     return any(row and row[0].casefold() == exe.casefold() for row in csv.reader(result.stdout.splitlines()))
 
 
-def write_save(path, backup_dir, original, edited):
+def write_save(path, backup_dir, original, edited, backup_label="recharge"):
     if sys.platform == "win32":
         if game_running():
             raise ValueError("Close Probably Stolen before writing the save.")
@@ -146,7 +146,7 @@ def write_save(path, backup_dir, original, edited):
         raise ValueError("The backup directory must be outside the save folder.")
     backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    backup = backup_dir / f"{path.stem}_before_recharge_{stamp}{path.suffix}"
+    backup = backup_dir / f"{path.stem}_before_{backup_label}_{stamp}{path.suffix}"
     with backup.open("xb") as file:
         file.write(original)
     if backup.read_bytes() != original:

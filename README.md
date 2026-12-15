@@ -5,6 +5,7 @@ These Python tools edit a *Probably Stolen* save:
 - `add_credits.py` adds or removes credits.
 - `upgrade_water.py` upgrades eligible bottles, pitchers, and jugs to High-Quality Water.
 - `recharge_cells.py` fills standard, Mk. II, and self-charging energy cells to their saved capacity, whether loose or installed. It also repairs stale charge sprites, including on cells already filled by an older version. It leaves sold cells and disposable batteries alone.
+- `remove_heat.py` removes heat from stolen items, whether they are loose, stored, or installed. It clears them the same way the game does when heat runs out, and leaves sold items alone.
 
 They make backups before changing saves. Start with `--dry-run` to see what would change without writing anything.
 
@@ -39,9 +40,10 @@ Keep using this same Terminal window to run the tools. If you open a new window,
 python3 add_credits.py 600 --dry-run
 python3 upgrade_water.py --dry-run
 python3 recharge_cells.py --dry-run
+python3 remove_heat.py --dry-run
 ```
 
-The examples preview adding 600 credits, upgrading eligible water, and recharging cells. To remove credits, use a negative amount, such as `-250`. `add_credits.py` uses save slot 0 by default; choose another slot with `--slot`.
+The examples preview adding 600 credits, upgrading eligible water, recharging cells, and removing heat from stolen items. To remove credits, use a negative amount, such as `-250`. `add_credits.py` uses save slot 0 by default; choose another slot with `--slot`.
 
 If a command says it cannot find the save, double-check that `USERPROFILE` points to the correct bottle user folder and that the save is in slot 0 (or specify the right slot for `add_credits.py`).
 
@@ -53,6 +55,7 @@ When the preview looks right, run the command again without `--dry-run`:
 python3 add_credits.py 600
 python3 upgrade_water.py
 python3 recharge_cells.py
+python3 remove_heat.py
 ```
 
 **Quit the game before applying changes.** On macOS, the tools cannot detect whether the game is still open.
@@ -67,6 +70,7 @@ With Python installed, run the scripts from this folder. They use your Windows u
 python add_credits.py 600 --dry-run
 python upgrade_water.py --dry-run
 python recharge_cells.py --dry-run
+python remove_heat.py --dry-run
 ```
 
 Remove `--dry-run` to apply a change.
