@@ -4,7 +4,7 @@ These Python tools edit a *Probably Stolen* save:
 
 - `add_credits.py` adds or removes credits.
 - `upgrade_water.py` upgrades eligible bottles, pitchers, and jugs to High-Quality Water.
-- `recharge_cells.py` fills standard, Mk. II, and self-charging energy cells to their saved capacity, whether loose or installed. It leaves sold cells and disposable batteries alone.
+- `recharge_cells.py` fills standard, Mk. II, and self-charging energy cells to their saved capacity, whether loose or installed. It also repairs stale charge sprites, including on cells already filled by an older version. It leaves sold cells and disposable batteries alone.
 
 They make backups before changing saves. Start with `--dry-run` to see what would change without writing anything.
 
