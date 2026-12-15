@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Upgrade filled water bottles in a Probably Stolen save to High-Quality Water.
+"""Upgrade filled water containers in a Probably Stolen save.
 
-- Bottles whose actual purity is below High-Quality get a High-Quality liquid mix
-  (same total volume) plus High-Quality labels/conditions.
+- By default, bottles whose actual purity is below High-Quality get a
+  High-Quality liquid mix (same total volume) plus High-Quality labels/conditions.
+- --pure-water instead targets the game's Pure Water tier (99.9%+ purity).
 - Bottles whose actual purity is already High-Quality but whose label is not
   only get their labels/conditions fixed.
-- Bottles, pitchers and jugs are handled. Sold items, vending machine/fountain
-  stock, containers sitting inside a machine (e.g. a jug in the water
-  purifier), empty containers, rations, non-water liquids and water purer than
-  High-Quality are left untouched.
+- Bottles, pitchers and jugs are upgraded. Vending machine/fountain stock,
+  containers sitting inside a machine (e.g. a jug in the water purifier),
+  empty containers, rations, non-water liquids and water above the selected
+  tier keep their liquid.
+- Any of those skipped items (except empty ones, which the game relabels when
+  refilled) whose shown label differs from its actual label gets its label
+  corrected to the actual one (liquid untouched).
+- Sold items are never changed.
 
 The save is edited in place with targeted text replacements so the on-disk
 format (including unquoted numeric keys) is preserved. A backup is written
@@ -17,6 +22,7 @@ outside the save folder before anything is changed.
 Usage:
     python upgrade_water.py              # apply
     python upgrade_water.py --dry-run    # report only
+    python upgrade_water.py --pure-water # upgrade eligible water to Pure Water
 """
 import argparse
 import datetime
@@ -35,8 +41,13 @@ DEFAULT_BACKUP_DIR = USER_HOME / "Documents" / "ProbablyStolen_SaveBackups"
 WATER_CATEGORY = "CATEGORY_WATER_PURITY"
 HQ_IDENTIFIER = "High-Quality Water"
 HQ_MIN, HQ_MAX = 9900, 9989
+PURE_IDENTIFIER = "Pure Water"
+PURE_MIN = 9990
+PURE_MAX = 10000
 PART_PREFIX = "CURRENT_PART_"
-EXCLUDED_FIELDS = {"soldInvJSON", "vendingMachineInvJSON", "vendingFountainInvJSON"}
+SOLD_FIELD = "soldInvJSON"
+VENDING_FIELDS = {"vendingMachineInvJSON", "vendingFountainInvJSON"}
+LABEL_KEYS = ("publicDisplay", "actualDisplay", "fakeCondition", "realCondition")
 WATER_CONTAINER_IDENTIFIER = re.compile(r"(bottled_water|water_pitcher|water_jug)$")
 # Anything holding an item that does not match this (a machine, a bay of machines, ...) excludes it.
 STORAGE_HOLDER_IDENTIFIER = re.compile(r"(save_bag|storage_bay|storage_bay_large|smuggler_bay|backpack)$")
@@ -143,9 +154,25 @@ def find_template(store, features):
     return FALLBACK_TEMPLATE
 
 
-def scaled_mix(template_parts, all_part_names, total):
+def scaled_mix(template_parts, all_part_names, total, target_purity=None):
     template_total = sum(template_parts.values())
     mix = {name: 0 for name in all_part_names}
+    if target_purity is not None:
+        contaminant_total = sum(amount for name, amount in template_parts.items() if name != "WATER")
+        if contaminant_total == 0:
+            raise SystemExit("Template has no contaminant distribution; cannot build a target mix.")
+        target_contaminants = total - (target_purity * total + 9999) // 10000
+        assigned = 0
+        for name, amount in template_parts.items():
+            if name == "WATER":
+                continue
+            mix[name] = target_contaminants * amount // contaminant_total
+            assigned += mix[name]
+        if assigned < target_contaminants:
+            name = next(name for name, amount in template_parts.items() if name != "WATER" and amount)
+            mix[name] += target_contaminants - assigned
+        mix["WATER"] = total - target_contaminants
+        return mix
     for name, amount in template_parts.items():
         if name != "WATER":
             mix[name] = total * amount // template_total
@@ -153,9 +180,28 @@ def scaled_mix(template_parts, all_part_names, total):
     return mix
 
 
-def plan_changes(store, template):
+def plan_changes(store, template, pure_water=False):
     features = water_features(store)
     chains = holder_chains(store)
+    target_min = PURE_MIN if pure_water else HQ_MIN
+    target_max = PURE_MAX if pure_water else HQ_MAX
+    target_identifier = PURE_IDENTIFIER if pure_water else HQ_IDENTIFIER
+    target_template = template
+    if pure_water:
+        pure_condition = dict(template["realCondition"])
+        pure_condition.update({
+            "display": PURE_IDENTIFIER,
+            "identifier": PURE_IDENTIFIER,
+            "modValue": 100,
+            "customValue": PURE_MIN,
+        })
+        target_template = {
+            **template,
+            "publicDisplay": "Pure Water (99.9%+ Purity)",
+            "actualDisplay": "Pure Water (99.9%+ Purity)",
+            "fakeCondition": pure_condition,
+            "realCondition": pure_condition,
+        }
     plans, notes = [], []
     for field, index, item in iter_items(store):
         uid = item["uniqueId"]
@@ -165,31 +211,51 @@ def plan_changes(store, template):
         parts = liquid_parts(item)
         total = sum(parts.values())
         label = f"{field} item {uid} ({item['name']})"
-        if field in EXCLUDED_FIELDS:
-            continue
-        if not WATER_CONTAINER_IDENTIFIER.search(item["identifier"]):
-            notes.append(f"skip {label}: not a bottle, pitcher or jug")
-            continue
-        machine = next((h for h in chains[(field, index)] if not STORAGE_HOLDER_IDENTIFIER.search(h)), None)
-        if machine:
-            notes.append(f"skip {label}: inside {machine}")
-            continue
-        if total == 0:
-            notes.append(f"skip {label}: empty")
+        if field == SOLD_FIELD:
             continue
         current = purity(parts)
-        if current > HQ_MAX:
-            notes.append(f"skip {label}: purity {current} is above High-Quality")
+        machine = next((h for h in chains[(field, index)] if not STORAGE_HOLDER_IDENTIFIER.search(h)), None)
+        if field in VENDING_FIELDS:
+            skip_reason = f"in {field}"
+        elif not WATER_CONTAINER_IDENTIFIER.search(item["identifier"]):
+            skip_reason = "not a bottle, pitcher or jug"
+        elif machine:
+            skip_reason = f"inside {machine}"
+        elif total == 0:
+            skip_reason = "empty"
+        elif not pure_water and current > HQ_MAX:
+            skip_reason = f"purity {current} is above High-Quality"
+        else:
+            skip_reason = None
+        if skip_reason:
+            label_matches = (feature["publicDisplay"] == feature["actualDisplay"]
+                             and feature["fakeCondition"] == feature["realCondition"])
+            if total == 0 or label_matches:
+                notes.append(f"skip {label}: {skip_reason}")
+                continue
+            plans.append({
+                "uid": uid, "label": f"{label} [{skip_reason}]", "field": field, "item_index": index,
+                "feature_index": feature_index, "feature": feature, "total": total,
+                "old_purity": current, "new_purity": current or 0, "new_parts": None,
+                "old_label": feature["publicDisplay"], "requires_hq": False,
+                "target": {
+                    "publicDisplay": feature["actualDisplay"], "actualDisplay": feature["actualDisplay"],
+                    "fakeCondition": feature["realCondition"], "realCondition": feature["realCondition"],
+                },
+            })
             continue
         new_parts = None
-        if current < HQ_MIN:
-            new_parts = scaled_mix(template["parts"], parts.keys(), total)
+        if current < target_min:
+            new_parts = scaled_mix(
+                template["parts"], parts.keys(), total,
+                target_purity=target_min if pure_water else None,
+            )
             new_purity = purity(new_parts)
-            if not HQ_MIN <= new_purity <= HQ_MAX:
+            if not target_min <= new_purity <= target_max:
                 raise SystemExit(f"Template mix gives purity {new_purity} for {label}; aborting.")
         else:
             new_purity = current
-        labels_ok = all(feature[k] == template[k] for k in ("publicDisplay", "actualDisplay", "fakeCondition", "realCondition"))
+        labels_ok = all(feature[k] == target_template[k] for k in LABEL_KEYS)
         if new_parts is None and labels_ok and feature["customIntValue1"] == new_purity:
             notes.append(f"ok   {label}: already High-Quality ({current})")
             continue
@@ -197,7 +263,10 @@ def plan_changes(store, template):
             "uid": uid, "label": label, "field": field, "item_index": index,
             "feature_index": feature_index, "feature": feature, "total": total,
             "old_purity": current, "new_purity": new_purity, "new_parts": new_parts,
-            "old_label": feature["publicDisplay"],
+            "old_label": feature["publicDisplay"], "requires_hq": True,
+            "target_min": target_min, "target_max": target_max,
+            "target_identifier": target_identifier,
+            "target": {k: target_template[k] for k in LABEL_KEYS},
         })
     return plans, notes
 
@@ -259,26 +328,32 @@ def apply_feature_edit(raw, plan, template):
     return raw[:start] + segment + raw[end:]
 
 
-def apply_liquid_edit(raw, plan):
-    span_start, span_end = string_value_span(raw, plan["field"])
-    key = f'\\"uniqueId\\":{plan["uid"]},'
+def inventory_item_span(raw, field, uid):
+    span_start, span_end = string_value_span(raw, field)
+    key = f'\\"uniqueId\\":{uid},'
     body = raw[span_start:span_end]
     if body.count(key) != 1:
-        raise SystemExit(f"Could not uniquely locate item {plan['uid']} in {plan['field']}; aborting.")
+        raise SystemExit(f"Could not uniquely locate item {uid} in {field}; aborting.")
     item_marker = '{\\"identifier\\":'
     pos = body.index(key)
     item_start = body.rfind(item_marker, 0, pos)
+    if item_start == -1:
+        raise SystemExit(f"Could not locate the start of item {uid} in {field}; aborting.")
     next_item = body.find(item_marker, pos)
     item_end = next_item if next_item != -1 else len(body)
-    segment = body[item_start:item_end]
+    return span_start + item_start, span_start + item_end
+
+
+def apply_liquid_edit(raw, plan):
+    start, end = inventory_item_span(raw, plan["field"], plan["uid"])
+    segment = raw[start:end]
     for part, amount in plan["new_parts"].items():
         pattern = re.compile(r'(\\"<identifier>k__BackingField\\":\\"' + PART_PREFIX + re.escape(part)
                              + r'\\",[^{}]*?\\"valueInt\\":)-?\d+')
         segment, count = pattern.subn(lambda m: m.group(1) + str(amount), segment)
         if count != 1:
             raise SystemExit(f"Could not locate {PART_PREFIX}{part} for item {plan['uid']}; aborting.")
-    absolute_start = span_start + item_start
-    return raw[:absolute_start] + segment + raw[span_start + item_end:]
+    return raw[:start] + segment + raw[end:]
 
 
 def structural_diffs(a, b, path=()):
@@ -300,7 +375,7 @@ def structural_diffs(a, b, path=()):
     return [] if a == b else [path]
 
 
-def verify(before, after, plans, template):
+def verify(before, after, plans):
     store_before = before["playerStore"]["value"]
     store_after = after["playerStore"]["value"]
     allowed_features = {p["feature_index"] for p in plans}
@@ -320,11 +395,15 @@ def verify(before, after, plans, template):
         feature = features[p["uid"]][1]
         parts = liquid_parts(items[(p["field"], p["item_index"])])
         actual = purity(parts)
-        ok = (sum(parts.values()) == p["total"] and HQ_MIN <= actual <= HQ_MAX
-              and feature["publicDisplay"] == template["publicDisplay"]
-              and feature["fakeCondition"]["identifier"] == HQ_IDENTIFIER
-              and feature["realCondition"]["identifier"] == HQ_IDENTIFIER
-              and feature["customIntValue1"] == actual)
+        ok = (sum(parts.values()) == p["total"]
+              and all(feature[k] == p["target"][k] for k in LABEL_KEYS)
+              and feature["customIntValue1"] == p["new_purity"])
+        if p["requires_hq"]:
+            ok = (ok and p["target_min"] <= actual <= p["target_max"] and actual == p["new_purity"]
+                  and feature["fakeCondition"]["identifier"] == p["target_identifier"]
+                  and feature["realCondition"]["identifier"] == p["target_identifier"])
+        else:
+            ok = ok and actual == p["old_purity"]
         if not ok:
             raise SystemExit(f"Verification failed for {p['label']}; aborting.")
 
@@ -334,6 +413,8 @@ def main():
     parser.add_argument("--save", type=Path, default=DEFAULT_SAVE, help="save file to edit (default: save_0.es3)")
     parser.add_argument("--backup-dir", type=Path, default=DEFAULT_BACKUP_DIR)
     parser.add_argument("--dry-run", action="store_true", help="report planned changes without writing")
+    parser.add_argument("--pure-water", action="store_true",
+                        help="upgrade eligible filled containers to Pure Water (99.9%+)")
     args = parser.parse_args()
 
     running = running_game_processes()
@@ -344,7 +425,7 @@ def main():
     before = parse_save(raw)
     store = before["playerStore"]["value"]
     template = find_template(store, water_features(store))
-    plans, notes = plan_changes(store, template)
+    plans, notes = plan_changes(store, template, args.pure_water)
 
     print(f"Save:     {args.save}")
     print(f"Template: {template['source']}")
@@ -356,16 +437,16 @@ def main():
     for p in plans:
         kind = "liquid + labels" if p["new_parts"] else "labels only"
         print(f"  EDIT {p['label']}: {p['old_label']} / actual {p['old_purity']} -> "
-              f"{template['publicDisplay']} / actual {p['new_purity']} ({kind}, volume {p['total']})")
+              f"{p['target']['publicDisplay']} / actual {p['new_purity']} ({kind}, volume {p['total']})")
 
     edited = raw
     for p in plans:
-        edited = apply_feature_edit(edited, p, template)
+        edited = apply_feature_edit(edited, p, p["target"])
         if p["new_parts"]:
             edited = apply_liquid_edit(edited, p)
     if len(NUMERIC_KEY.findall(edited)) != len(NUMERIC_KEY.findall(raw)):
         raise SystemExit("Numeric-key layout changed unexpectedly; aborting.")
-    verify(before, parse_save(edited), plans, template)
+    verify(before, parse_save(edited), plans)
 
     if args.dry_run:
         print("Dry run: no files written.")
@@ -385,7 +466,7 @@ def main():
 
     reread = args.save.read_bytes().decode("utf-8")
     try:
-        verify(before, parse_save(reread), plans, template)
+        verify(before, parse_save(reread), plans)
     except SystemExit:
         shutil.copy2(backup, args.save)
         print("Post-write verification failed; original restored from backup.", file=sys.stderr)
