@@ -414,7 +414,7 @@ def main():
     parser.add_argument("--backup-dir", type=Path, default=DEFAULT_BACKUP_DIR)
     parser.add_argument("--dry-run", action="store_true", help="report planned changes without writing")
     parser.add_argument("--pure-water", action="store_true",
-                        help="upgrade eligible filled containers to Pure Water (99.9%+)")
+                        help="upgrade eligible filled containers to Pure Water (99.9%%+)")
     args = parser.parse_args()
 
     running = running_game_processes()
