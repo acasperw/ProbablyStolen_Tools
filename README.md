@@ -1,15 +1,28 @@
 # Probably Stolen save tools
 
-These Python tools edit a *Probably Stolen* save:
+These Python tools work with *Probably Stolen* saves:
 
+- `inventory_finder.py` opens a read-only inventory browser with searchable category checkboxes.
 - `add_credits.py` adds or removes credits.
 - `upgrade_water.py` upgrades eligible bottles, pitchers, jugs, and water tanks to High-Quality Water (or Pure Water with `--pure-water`). Add `--fill-containers` to also fill them, including empty ones, to full capacity.
 - `recharge_cells.py` fills standard, Mk. II, and self-charging energy cells to their saved capacity, whether loose or installed. It also repairs stale charge sprites, including on cells already filled by an older version. It leaves sold cells and disposable batteries alone.
 - `remove_heat.py` removes heat from stolen items, whether they are loose, stored, or installed. It clears them the same way the game does when heat runs out, and leaves sold items alone.
 
-They make backups before changing saves. Start with `--dry-run` to see what would change without writing anything.
+The editing tools make backups before changing saves. Start with `--dry-run` to see what would change without writing anything.
 
 The examples use `python`. If your system uses `python3` for Python 3, substitute `python3`.
+
+## Finding inventory items by category
+
+```text
+python inventory_finder.py
+```
+
+The finder opens slot 0 by default. Use **Open save...** or `--save <path>` to browse another save, and **Reload** to pick up changes after the game saves. On CrossOver, set `USERPROFILE` as shown below or open the save manually.
+
+Type in **Search categories** (`Alt+S`) to narrow the checkbox list, then check one or more categories. An item appears once if it matches **any** checked category. Searching does not clear checked categories; **Clear selection** shows all categorized items again. Results show the item name, its saved categories, and its location, including containers. The finder leaves out sold items, vending stock, and entries without saved categories.
+
+The finder requires Python with Tkinter (`python -m tkinter` checks whether it is available). It never writes to the save, so you do not need to quit the game to use it.
 
 ## Using the tools with a CrossOver bottle on macOS
 
