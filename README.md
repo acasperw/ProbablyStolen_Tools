@@ -20,7 +20,7 @@ python inventory_finder.py
 
 The finder opens slot 0 by default. Use **Open save...** or `--save <path>` to browse another save, and **Reload** to pick up changes after the game saves. On CrossOver, set `USERPROFILE` as shown below or open the save manually.
 
-Type in **Search categories** (`Alt+S`) to narrow the checkbox list, then check one or more categories. An item appears once if it matches **any** checked category. Searching does not clear checked categories; **Clear selection** shows all categorized items again. Results show the item name, its saved categories, and its location, including containers. The finder leaves out sold items, vending stock, and entries without saved categories.
+Type in **Search categories** (`Alt+S`) to narrow the checkbox list, then check one or more categories. An item appears once if it matches **any** checked category. Searching does not clear checked categories; **Clear selection** shows all categorized items again. Results show the item name, estimated value, saved categories, and location, including containers. The estimate uses the game's saved per-unit `unitValue` multiplied by `unitCount`; it is not a guaranteed sale offer. If either saved value is missing, the finder shows **Unavailable** rather than substituting the base value. The finder leaves out sold items, vending stock, and entries without saved categories.
 
 The finder requires Python with Tkinter (`python -m tkinter` checks whether it is available). It never writes to the save, so you do not need to quit the game to use it.
 

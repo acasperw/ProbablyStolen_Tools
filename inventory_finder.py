@@ -16,6 +16,17 @@ class InventoryItem:
     name: str
     categories: tuple[str, ...]
     location: str
+    estimated_value: int | None
+
+
+def item_estimated_value(item):
+    unit_value = item.get("unitValue")
+    unit_count = item.get("unitCount")
+    if unit_value is None or unit_count is None:
+        return None
+    if type(unit_value) is not int or type(unit_count) is not int or unit_count < 0:
+        raise ValueError(f"{item.get('name', 'Item')}: invalid saved estimated value.")
+    return unit_value * unit_count
 
 
 def readable_label(identifier):
@@ -42,7 +53,9 @@ def load_inventory(path):
             readable_label(holder) for holder in reversed(holders[field, index])
             if not holder.endswith("save_bag")
         )
-        items.append(InventoryItem(item["name"], tuple(sorted(set(categories))), " > ".join(location)))
+        items.append(InventoryItem(
+            item["name"], tuple(sorted(set(categories))), " > ".join(location), item_estimated_value(item),
+        ))
     return sorted(items, key=lambda item: (item.name.casefold(), item.location.casefold()))
 
 
@@ -108,11 +121,12 @@ class InventoryFinder:
         results.columnconfigure(0, weight=1)
         results.rowconfigure(1, weight=1)
         ttk.Label(results, textvariable=self.result_status).grid(row=0, column=0, sticky="w", pady=(0, 4))
-        columns = ("item", "categories", "location")
+        columns = ("item", "estimated_value", "categories", "location")
         self.table = ttk.Treeview(results, columns=columns, show="headings", selectmode="browse")
         self.table.grid(row=1, column=0, sticky="nsew")
-        for column, width in zip(columns, (220, 245, 220)):
-            self.table.heading(column, text=column.title())
+        headings = ("Item", "Estimated value (credits)", "Categories", "Location")
+        for column, heading, width in zip(columns, headings, (200, 150, 230, 200)):
+            self.table.heading(column, text=heading)
             self.table.column(column, width=width, minwidth=100)
         vertical = ttk.Scrollbar(results, orient="vertical", command=self.table.yview)
         vertical.grid(row=1, column=1, sticky="ns")
@@ -207,7 +221,8 @@ class InventoryFinder:
         self.table.delete(*self.table.get_children())
         for item in matches:
             categories = ", ".join(readable_label(category) for category in item.categories)
-            self.table.insert("", "end", values=(item.name, categories, item.location))
+            value = "Unavailable" if item.estimated_value is None else f"{item.estimated_value:,}"
+            self.table.insert("", "end", values=(item.name, value, categories, item.location))
         scope = f"{len(selected)} categories selected" if selected else "all categories"
         self.result_status.set(f"{len(matches)} of {len(self.items)} items ({scope})")
 
