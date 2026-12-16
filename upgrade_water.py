@@ -14,6 +14,10 @@
   refilled) whose shown label differs from its actual label gets its label
   corrected to the actual one (liquid untouched).
 - Sold items are never changed.
+- --fill-containers also tops eligible containers (including empty ones) up to their full capacity with water of the selected tier. Water
+  already in the tier, or above High-Quality, keeps its own mix when topped up.
+  Fill-level sprites and the WATER/household item type are recomputed by the
+  game when the save loads, so only the liquid needs editing.
 
 The save is edited in place with targeted text replacements so the on-disk
 format (including unquoted numeric keys) is preserved. A backup is written
@@ -23,6 +27,7 @@ Usage:
     python upgrade_water.py              # apply
     python upgrade_water.py --dry-run    # report only
     python upgrade_water.py --pure-water # upgrade eligible water to Pure Water
+    python upgrade_water.py --fill-containers  # also fill eligible containers to full
 """
 import argparse
 import datetime
@@ -45,6 +50,7 @@ PURE_IDENTIFIER = "Pure Water"
 PURE_MIN = 9990
 PURE_MAX = 10000
 PART_PREFIX = "CURRENT_PART_"
+CAPACITY_KEY = "LIQUID_CONTAINER_CAPACITY"
 SOLD_FIELD = "soldInvJSON"
 VENDING_FIELDS = {"vendingMachineInvJSON", "vendingFountainInvJSON"}
 LABEL_KEYS = ("publicDisplay", "actualDisplay", "fakeCondition", "realCondition")
@@ -180,7 +186,19 @@ def scaled_mix(template_parts, all_part_names, total, target_purity=None):
     return mix
 
 
-def plan_changes(store, template, pure_water=False):
+def container_capacity(item):
+    return item_kv(item).get(CAPACITY_KEY, {}).get("valueInt", 0)
+
+
+def in_tier_mix(own_parts, template_parts, total, target_min, target_max, target_purity):
+    """Top up with the container's own mix if it stays in the tier, else use the template mix."""
+    own_mix = scaled_mix(own_parts, own_parts.keys(), total)
+    if target_min <= purity(own_mix) <= target_max:
+        return own_mix
+    return scaled_mix(template_parts, own_parts.keys(), total, target_purity=target_purity)
+
+
+def plan_changes(store, template, pure_water=False, fill=False):
     features = water_features(store)
     chains = holder_chains(store)
     target_min = PURE_MIN if pure_water else HQ_MIN
@@ -210,46 +228,51 @@ def plan_changes(store, template, pure_water=False):
         feature_index, feature = features[uid]
         parts = liquid_parts(item)
         total = sum(parts.values())
+        fill_to = max(total, container_capacity(item)) if fill else total
         label = f"{field} item {uid} ({item['name']})"
         if field == SOLD_FIELD:
             continue
         current = purity(parts)
         machine = next((h for h in chains[(field, index)] if not STORAGE_HOLDER_IDENTIFIER.search(h)), None)
+        keeps_liquid_but_fillable = False
         if field in VENDING_FIELDS:
             skip_reason = f"in {field}"
         elif not WATER_CONTAINER_IDENTIFIER.search(item["identifier"]):
             skip_reason = "not a bottle, pitcher, jug or water tank"
         elif machine:
             skip_reason = f"inside {machine}"
-        elif total == 0:
+        elif fill_to == 0:
             skip_reason = "empty"
-        elif not pure_water and current > HQ_MAX:
+        elif not pure_water and current is not None and current > HQ_MAX:
             skip_reason = f"purity {current} is above High-Quality"
+            keeps_liquid_but_fillable = fill_to > total
         else:
             skip_reason = None
         if skip_reason:
             label_matches = (feature["publicDisplay"] == feature["actualDisplay"]
                              and feature["fakeCondition"] == feature["realCondition"])
-            if total == 0 or label_matches:
+            if not keeps_liquid_but_fillable and (total == 0 or label_matches):
                 notes.append(f"skip {label}: {skip_reason}")
                 continue
+            new_parts = scaled_mix(parts, parts.keys(), fill_to) if keeps_liquid_but_fillable else None
             plans.append({
                 "uid": uid, "label": f"{label} [{skip_reason}]", "field": field, "item_index": index,
-                "feature_index": feature_index, "feature": feature, "total": total,
-                "old_purity": current, "new_purity": current or 0, "new_parts": None,
-                "old_label": feature["publicDisplay"], "requires_hq": False,
+                "feature_index": feature_index, "feature": feature, "old_total": total, "total": fill_to,
+                "old_purity": current, "new_purity": purity(new_parts) if new_parts else current or 0,
+                "new_parts": new_parts, "old_label": feature["publicDisplay"], "requires_hq": False,
                 "target": {
                     "publicDisplay": feature["actualDisplay"], "actualDisplay": feature["actualDisplay"],
                     "fakeCondition": feature["realCondition"], "realCondition": feature["realCondition"],
                 },
             })
             continue
+        target_purity = target_min if pure_water else None
         new_parts = None
-        if current < target_min:
-            new_parts = scaled_mix(
-                template["parts"], parts.keys(), total,
-                target_purity=target_min if pure_water else None,
-            )
+        if current is None or current < target_min:
+            new_parts = scaled_mix(template["parts"], parts.keys(), fill_to, target_purity=target_purity)
+        elif fill_to > total:
+            new_parts = in_tier_mix(parts, template["parts"], fill_to, target_min, target_max, target_purity)
+        if new_parts is not None:
             new_purity = purity(new_parts)
             if not target_min <= new_purity <= target_max:
                 raise SystemExit(f"Template mix gives purity {new_purity} for {label}; aborting.")
@@ -257,11 +280,11 @@ def plan_changes(store, template, pure_water=False):
             new_purity = current
         labels_ok = all(feature[k] == target_template[k] for k in LABEL_KEYS)
         if new_parts is None and labels_ok and feature["customIntValue1"] == new_purity:
-            notes.append(f"ok   {label}: already High-Quality ({current})")
+            notes.append(f"ok   {label}: already {target_identifier} ({current})")
             continue
         plans.append({
             "uid": uid, "label": label, "field": field, "item_index": index,
-            "feature_index": feature_index, "feature": feature, "total": total,
+            "feature_index": feature_index, "feature": feature, "old_total": total, "total": fill_to,
             "old_purity": current, "new_purity": new_purity, "new_parts": new_parts,
             "old_label": feature["publicDisplay"], "requires_hq": True,
             "target_min": target_min, "target_max": target_max,
@@ -403,7 +426,7 @@ def verify(before, after, plans):
                   and feature["fakeCondition"]["identifier"] == p["target_identifier"]
                   and feature["realCondition"]["identifier"] == p["target_identifier"])
         else:
-            ok = ok and actual == p["old_purity"]
+            ok = ok and actual == p["new_purity"]
         if not ok:
             raise SystemExit(f"Verification failed for {p['label']}; aborting.")
 
@@ -415,6 +438,8 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="report planned changes without writing")
     parser.add_argument("--pure-water", action="store_true",
                         help="upgrade eligible filled containers to Pure Water (99.9%%+)")
+    parser.add_argument("--fill-containers", action="store_true",
+                        help="also fill eligible containers (including empty ones) to full capacity")
     args = parser.parse_args()
 
     running = running_game_processes()
@@ -425,7 +450,7 @@ def main():
     before = parse_save(raw)
     store = before["playerStore"]["value"]
     template = find_template(store, water_features(store))
-    plans, notes = plan_changes(store, template, args.pure_water)
+    plans, notes = plan_changes(store, template, args.pure_water, args.fill_containers)
 
     print(f"Save:     {args.save}")
     print(f"Template: {template['source']}")
@@ -436,8 +461,10 @@ def main():
         return
     for p in plans:
         kind = "liquid + labels" if p["new_parts"] else "labels only"
-        print(f"  EDIT {p['label']}: {p['old_label']} / actual {p['old_purity']} -> "
-              f"{p['target']['publicDisplay']} / actual {p['new_purity']} ({kind}, volume {p['total']})")
+        volume = p["total"] if p["old_total"] == p["total"] else f"{p['old_total']} -> {p['total']}"
+        old_purity = "empty" if p["old_purity"] is None else p["old_purity"]
+        print(f"  EDIT {p['label']}: {p['old_label']} / actual {old_purity} -> "
+              f"{p['target']['publicDisplay']} / actual {p['new_purity']} ({kind}, volume {volume})")
 
     edited = raw
     for p in plans:
