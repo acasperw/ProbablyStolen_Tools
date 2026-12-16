@@ -59,8 +59,12 @@ def load_inventory(path):
     return sorted(items, key=lambda item: (item.name.casefold(), item.location.casefold()))
 
 
-def matching_items(items, selected):
-    return [item for item in items if not selected or selected.intersection(item.categories)]
+def matching_items(items, selected, *, value_descending=None):
+    matches = [item for item in items if not selected or selected.intersection(item.categories)]
+    if value_descending is not None:
+        direction = -1 if value_descending else 1
+        matches.sort(key=lambda item: (item.estimated_value is None, (item.estimated_value or 0) * direction))
+    return matches
 
 
 class InventoryFinder:
@@ -69,6 +73,7 @@ class InventoryFinder:
         self.path = path
         self.items = []
         self.categories = {}
+        self.value_descending: bool | None = None
         self.search = tk.StringVar()
         self.save_status = tk.StringVar(value="No save loaded")
         self.result_status = tk.StringVar()
@@ -120,7 +125,10 @@ class InventoryFinder:
         results.grid(row=0, column=1, sticky="nsew")
         results.columnconfigure(0, weight=1)
         results.rowconfigure(1, weight=1)
-        ttk.Label(results, textvariable=self.result_status).grid(row=0, column=0, sticky="w", pady=(0, 4))
+        results_toolbar = ttk.Frame(results)
+        results_toolbar.grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        ttk.Button(results_toolbar, text="Sort by value", command=self.toggle_value_sort).pack(side="right")
+        ttk.Label(results_toolbar, textvariable=self.result_status).pack(side="left")
         columns = ("item", "estimated_value", "categories", "location")
         self.table = ttk.Treeview(results, columns=columns, show="headings", selectmode="browse")
         self.table.grid(row=1, column=0, sticky="nsew")
@@ -128,6 +136,7 @@ class InventoryFinder:
         for column, heading, width in zip(columns, headings, (200, 150, 230, 200)):
             self.table.heading(column, text=heading)
             self.table.column(column, width=width, minwidth=100)
+        self.table.heading("estimated_value", command=self.toggle_value_sort)
         vertical = ttk.Scrollbar(results, orient="vertical", command=self.table.yview)
         vertical.grid(row=1, column=1, sticky="ns")
         horizontal = ttk.Scrollbar(results, orient="horizontal", command=self.table.xview)
@@ -215,16 +224,25 @@ class InventoryFinder:
             checked.set(False)
         self.update_results()
 
+    def toggle_value_sort(self):
+        self.value_descending = not self.value_descending
+        self.update_results()
+        self.table.yview_moveto(0)
+
     def update_results(self):
         selected = self.selected_categories()
-        matches = matching_items(self.items, selected)
+        matches = matching_items(self.items, selected, value_descending=self.value_descending)
         self.table.delete(*self.table.get_children())
         for item in matches:
             categories = ", ".join(readable_label(category) for category in item.categories)
             value = "Unavailable" if item.estimated_value is None else f"{item.estimated_value:,}"
             self.table.insert("", "end", values=(item.name, value, categories, item.location))
         scope = f"{len(selected)} categories selected" if selected else "all categories"
-        self.result_status.set(f"{len(matches)} of {len(self.items)} items ({scope})")
+        status = f"{len(matches)} of {len(self.items)} items ({scope})"
+        if self.value_descending is not None:
+            order = "high to low" if self.value_descending else "low to high"
+            status += f" | Value: {order}"
+        self.result_status.set(status)
 
 
 def main():

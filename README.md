@@ -22,6 +22,8 @@ The finder opens slot 0 by default. Use **Open save...** or `--save <path>` to b
 
 Type in **Search categories** (`Alt+S`) to narrow the checkbox list, then check one or more categories. An item appears once if it matches **any** checked category. Searching does not clear checked categories; **Clear selection** shows all categorized items again. Results show the item name, estimated value, saved categories, and location, including containers. The estimate uses the game's saved per-unit `unitValue` multiplied by `unitCount`; it is not a guaranteed sale offer. If either saved value is missing, the finder shows **Unavailable** rather than substituting the base value. The finder leaves out sold items, vending stock, and entries without saved categories.
 
+Click **Estimated value (credits)** or use **Sort by value** to sort highest first. Activate it again for lowest first. Unavailable estimates stay at the bottom in both directions.
+
 The finder requires Python with Tkinter (`python -m tkinter` checks whether it is available). It never writes to the save, so you do not need to quit the game to use it.
 
 ## Using the tools with a CrossOver bottle on macOS
