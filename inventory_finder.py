@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Browse categorized items in a Probably Stolen save without modifying it."""
+"""Browse items in a Probably Stolen save by category without modifying it."""
 
 import argparse
 import re
@@ -10,6 +10,11 @@ from tkinter import filedialog, messagebox, ttk
 
 from upgrade_water import DEFAULT_SAVE, SOLD_FIELD, VENDING_FIELDS, holder_chains, iter_items, parse_save
 
+CHIP_FILTER = "finder:chip"
+UNCATEGORIZED_FILTER = "finder:uncategorized"
+FINDER_FILTER_LABELS = {CHIP_FILTER: "Chip", UNCATEGORIZED_FILTER: "Uncategorized"}
+CHIP_NAME = re.compile(r"\bchip\b", re.IGNORECASE)
+
 
 @dataclass(frozen=True)
 class InventoryItem:
@@ -17,6 +22,7 @@ class InventoryItem:
     categories: tuple[str, ...]
     location: str
     estimated_value: int | None
+    filters: tuple[str, ...] = ()
 
 
 def item_estimated_value(item):
@@ -30,8 +36,17 @@ def item_estimated_value(item):
 
 
 def readable_label(identifier):
+    if identifier in FINDER_FILTER_LABELS:
+        return FINDER_FILTER_LABELS[identifier]
     words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", identifier)
     return words.replace("_", " ").title()
+
+
+def item_filters(name, categories):
+    filters = list(categories) or [UNCATEGORIZED_FILTER]
+    if CHIP_NAME.search(name):
+        filters.append(CHIP_FILTER)
+    return tuple(filters)
 
 
 def load_inventory(path):
@@ -46,21 +61,23 @@ def load_inventory(path):
         categories = item["itemTypes"]
         if not isinstance(categories, list) or not all(isinstance(category, str) and category for category in categories):
             raise ValueError(f"{field} item {index}: invalid category list.")
-        if not categories:
+        if item["identifier"].endswith("save_bag"):
             continue
         location = [readable_label(field.removesuffix("InvJSON"))]
         location.extend(
             readable_label(holder) for holder in reversed(holders[field, index])
             if not holder.endswith("save_bag")
         )
+        categories = tuple(sorted(set(categories)))
         items.append(InventoryItem(
-            item["name"], tuple(sorted(set(categories))), " > ".join(location), item_estimated_value(item),
+            item["name"], categories, " > ".join(location), item_estimated_value(item),
+            item_filters(item["name"], categories),
         ))
     return sorted(items, key=lambda item: (item.name.casefold(), item.location.casefold()))
 
 
 def matching_items(items, selected, *, value_descending=None):
-    matches = [item for item in items if not selected or selected.intersection(item.categories)]
+    matches = [item for item in items if not selected or selected.intersection(item.filters)]
     if value_descending is not None:
         direction = -1 if value_descending else 1
         matches.sort(key=lambda item: (item.estimated_value is None, (item.estimated_value or 0) * direction))
@@ -174,7 +191,8 @@ class InventoryFinder:
         for _, button in self.categories.values():
             button.destroy()
         self.categories.clear()
-        for category in sorted({category for item in items for category in item.categories}):
+        available = {category for item in items for category in item.filters}
+        for category in sorted(available, key=lambda key: (readable_label(key).casefold(), key)):
             checked = tk.BooleanVar(value=category in selected)
             button = ttk.Checkbutton(self.category_frame, text=readable_label(category),
                                      variable=checked, command=self.update_results)
@@ -234,7 +252,7 @@ class InventoryFinder:
         matches = matching_items(self.items, selected, value_descending=self.value_descending)
         self.table.delete(*self.table.get_children())
         for item in matches:
-            categories = ", ".join(readable_label(category) for category in item.categories)
+            categories = ", ".join(readable_label(category) for category in item.categories) or "Uncategorized"
             value = "Unavailable" if item.estimated_value is None else f"{item.estimated_value:,}"
             self.table.insert("", "end", values=(item.name, value, categories, item.location))
         scope = f"{len(selected)} categories selected" if selected else "all categories"
