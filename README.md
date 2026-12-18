@@ -27,6 +27,8 @@ Two finder-only filters appear in the alphabetical category list when your save 
 - **Chip** matches items whose name contains the word "Chip", such as 3D printer chips and Cryptographic Desequencer Chips, whatever their saved categories.
 - **Uncategorized** matches items with no saved categories. Their Categories column shows "Uncategorized".
 
+Each checkbox shows how many items are in that category. Categories the game defines but your inventory doesn't contain are listed under **Not in inventory** below the checkboxes. The search filters this section too, so searching "chemical" shows whether you have any Chemical Supply items. Category names match the game's English labels.
+
 Click **Estimated value (credits)** or use **Sort by value** to sort highest first. Activate it again for lowest first. Unavailable estimates stay at the bottom in both directions.
 
 The finder requires Python with Tkinter (`python -m tkinter` checks whether it is available). It never writes to the save, so you do not need to quit the game to use it.

@@ -15,6 +15,28 @@ UNCATEGORIZED_FILTER = "finder:uncategorized"
 FINDER_FILTER_LABELS = {CHIP_FILTER: "Chip", UNCATEGORIZED_FILTER: "Uncategorized"}
 CHIP_NAME = re.compile(r"\bchip\b", re.IGNORECASE)
 
+# The game's TypeHelper.ALL_TYPES_LIST with its English labels. The game's English table
+# has no labels for MODIFIED_SEED or SECURITY_SUPPLY; "Security Supply" is the game's fallback.
+GAME_CATEGORY_LABELS = {
+    "FOOD": "Food", "MEDICAL": "Medical", "MATERIAL": "Material", "HOUSEHOLD_GOOD": "Household Good",
+    "SUBSTANCE": "Substance", "WEAPON": "Weapon", "NOT_FOR_RESALE": "Not For Resale",
+    "SUPPLY_CRATE": "Supply Crate", "TOOL": "Tool", "MEDICAL_TOOL": "Medical Tool", "CONTRABAND": "Contraband",
+    "RESTRICTED_1": "Restricted I", "RESTRICTED_2": "Restricted II", "RESTRICTED_3": "Restricted III",
+    "MAKESHIFT": "Makeshift", "LOWTECH": "Low-Tech", "MIDLINE": "Midline", "HIGHEND": "High-End", "RARE": "Rare",
+    "LUXURY_ITEM": "Luxury Item", "ART": "Art", "WATER": "Water", "WATER_RATION": "Water Ration",
+    "FARMING_SUPPLIES": "Farming Supply", "CHEMICAL_SUPPLIES": "Chemical Supply", "FRESH_FOOD": "Fresh Food",
+    "PROCESSED_FOOD": "Processed Food", "TREAT": "Treat", "BREVAGE": "Beverage", "DOCUMENT": "Document",
+    "ACCESS_CARD": "Access Card", "SEED": "Seed", "MODIFIED_SEED": "Modified Seed",
+    "BASIC_MATERIAL": "Basic Material", "REFINED_MATERIAL": "Refined Material", "ENERGY_CELL": "Energy Cell",
+    "NARCOTIC": "Narcotic", "POISON": "Poison", "STORAGE": "Storage",
+    "WATER_PURIFICATION_SUPPLY": "Water Purification Supply", "OXYGEN_SUPPLY": "Oxygen Supply",
+    "ALCOHOL": "Alcohol", "MELEE_WEAPON": "Melee Weapon", "FIREARM": "Firearm", "MODDABLE": "Moddable",
+    "AMMUNITION": "Ammunition", "MUNITION": "Munition", "GUN_MOD": "Gun Mod", "SECURITY_SUPPLY": "Security Supply",
+    "MODULE": "Modules", "NODE": "Node", "HYDROPONIC_MODULE": "Hydroponic Module", "ALARM_MODULE": "Alarm Module",
+    "PRINTER_MODULE": "Printer Module", "EVAPORATOR_MODULE": "Evaporator Module", "MACHINE": "Machine",
+    "ORGAN": "Organ", "ARMOR": "Armor", "FILTER": "Filter", "LOTTERY": "Lottery", "JUNK": "Junk",
+}
+
 
 @dataclass(frozen=True)
 class InventoryItem:
@@ -38,6 +60,8 @@ def item_estimated_value(item):
 def readable_label(identifier):
     if identifier in FINDER_FILTER_LABELS:
         return FINDER_FILTER_LABELS[identifier]
+    if identifier in GAME_CATEGORY_LABELS:
+        return GAME_CATEGORY_LABELS[identifier]
     words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", identifier)
     return words.replace("_", " ").title()
 
@@ -76,6 +100,14 @@ def load_inventory(path):
     return sorted(items, key=lambda item: (item.name.casefold(), item.location.casefold()))
 
 
+def category_counts(items):
+    counts = {}
+    for item in items:
+        for category in set(item.filters):
+            counts[category] = counts.get(category, 0) + 1
+    return counts
+
+
 def matching_items(items, selected, *, value_descending=None):
     matches = [item for item in items if not selected or selected.intersection(item.filters)]
     if value_descending is not None:
@@ -90,6 +122,7 @@ class InventoryFinder:
         self.path = path
         self.items = []
         self.categories = {}
+        self.empty_categories = {}
         self.value_descending: bool | None = None
         self.search = tk.StringVar()
         self.save_status = tk.StringVar(value="No save loaded")
@@ -133,7 +166,8 @@ class InventoryFinder:
         self.category_canvas.bind("<Configure>", lambda event: self.category_canvas.itemconfigure(
             category_window, width=event.width))
         self.category_frame.bind("<Configure>", self.update_category_scroll)
-        for widget in (self.category_canvas, self.category_frame):
+        self.empty_heading = ttk.Label(self.category_frame, text="Not in inventory", font="TkHeadingFont")
+        for widget in (self.category_canvas, self.category_frame, self.empty_heading):
             self.bind_category_wheel(widget)
         ttk.Button(filters, text="Clear selection", command=self.clear_selection).grid(
             row=4, column=0, sticky="w", pady=(6, 0))
@@ -190,15 +224,23 @@ class InventoryFinder:
         self.save_status.set(f"Showing: {path}")
         for _, button in self.categories.values():
             button.destroy()
+        for label in self.empty_categories.values():
+            label.destroy()
         self.categories.clear()
-        available = {category for item in items for category in item.filters}
-        for category in sorted(available, key=lambda key: (readable_label(key).casefold(), key)):
+        self.empty_categories.clear()
+        counts = category_counts(items)
+        by_label = lambda key: (readable_label(key).casefold(), key)
+        for category in sorted(counts, key=by_label):
             checked = tk.BooleanVar(value=category in selected)
-            button = ttk.Checkbutton(self.category_frame, text=readable_label(category),
+            button = ttk.Checkbutton(self.category_frame, text=f"{readable_label(category)} ({counts[category]})",
                                      variable=checked, command=self.update_results)
             button.bind("<FocusIn>", self.show_focused_category)
             self.bind_category_wheel(button)
             self.categories[category] = checked, button
+        for category in sorted(set(GAME_CATEGORY_LABELS).difference(counts), key=by_label):
+            label = ttk.Label(self.category_frame, text=readable_label(category))
+            self.bind_category_wheel(label)
+            self.empty_categories[category] = label
         self.filter_categories()
         self.update_results()
 
@@ -223,15 +265,33 @@ class InventoryFinder:
 
     def filter_categories(self, *_):
         terms = self.search.get().strip().casefold().replace("_", " ").split()
-        visible = 0
+
+        def matches_search(category):
+            searchable = f"{readable_label(category)} {category.replace('_', ' ')}".casefold()
+            return all(term in searchable for term in terms)
+
+        row = 0
         for category, (_, button) in self.categories.items():
-            label = readable_label(category).casefold()
-            if all(term in label for term in terms):
-                button.grid(row=visible, column=0, sticky="w")
-                visible += 1
+            if matches_search(category):
+                button.grid(row=row, column=0, sticky="w")
+                row += 1
             else:
                 button.grid_remove()
-        self.category_status.set(f"{visible} categories shown" if visible else "No categories found")
+        owned = row
+        empty = [label for category, label in self.empty_categories.items() if matches_search(category)]
+        for label in self.empty_categories.values():
+            label.grid_remove()
+        if empty:
+            self.empty_heading.grid(row=row, column=0, sticky="w", pady=(10, 2))
+            for label in empty:
+                row += 1
+                label.grid(row=row, column=0, sticky="w", padx=(4, 0))
+        else:
+            self.empty_heading.grid_remove()
+        if owned or empty:
+            self.category_status.set(f"{owned} in inventory, {len(empty)} not in inventory")
+        else:
+            self.category_status.set("No categories found")
         self.category_canvas.yview_moveto(0)
 
     def selected_categories(self):
