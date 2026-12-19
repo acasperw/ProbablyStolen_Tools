@@ -7,6 +7,7 @@ These Python tools work with *Probably Stolen* saves:
 - `upgrade_water.py` upgrades eligible bottles, pitchers, jugs, and water tanks to High-Quality Water (or Pure Water with `--pure-water`). Add `--fill-containers` to also fill them, including empty ones, to full capacity.
 - `recharge_cells.py` fills standard, Mk. II, and self-charging energy cells to their saved capacity, whether loose or installed. It also repairs stale charge sprites, including on cells already filled by an older version. It leaves sold cells and disposable batteries alone.
 - `remove_heat.py` removes heat from stolen items, whether they are loose, stored, or installed. It clears them the same way the game does when heat runs out, and leaves sold items alone.
+- `finish_machines.py` finishes jobs in progress in Cryptographic Desequencers, 3D Printers, and DNA Manipulators. It sets each job's saved progress to its target, and the game creates the result (for example, the written keycard) the next time the machine runs: when you end the day, or right away if you use a Turbo Booster on it. The machine still needs power for that cycle, and a Desequencer's output slot must be empty. Hydroponics and the Ammo Press are listed but left alone, because the game simulates each of their cycles.
 
 The editing tools make backups before changing saves. Start with `--dry-run` to see what would change without writing anything.
 
@@ -65,9 +66,10 @@ python add_credits.py 600 --dry-run
 python upgrade_water.py --dry-run
 python recharge_cells.py --dry-run
 python remove_heat.py --dry-run
+python finish_machines.py --dry-run
 ```
 
-The examples preview adding 600 credits, upgrading eligible water, recharging cells, and removing heat from stolen items. To remove credits, use a negative amount, such as `-250`. `add_credits.py` uses save slot 0 by default; choose another slot with `--slot`.
+The examples preview adding 600 credits, upgrading eligible water, recharging cells, removing heat from stolen items, and finishing machine jobs in progress. To remove credits, use a negative amount, such as `-250`. `add_credits.py` uses save slot 0 by default; choose another slot with `--slot`.
 
 If a command says it cannot find the save, double-check that `USERPROFILE` points to the correct bottle user folder and that the save is in slot 0 (or specify the right slot for `add_credits.py`).
 
@@ -80,6 +82,7 @@ python add_credits.py 600
 python upgrade_water.py
 python recharge_cells.py
 python remove_heat.py
+python finish_machines.py
 ```
 
 **Quit the game before applying changes.** On macOS, the tools cannot detect whether the game is still open.
@@ -95,6 +98,7 @@ python add_credits.py 600 --dry-run
 python upgrade_water.py --dry-run
 python recharge_cells.py --dry-run
 python remove_heat.py --dry-run
+python finish_machines.py --dry-run
 ```
 
 Remove `--dry-run` to apply a change.
