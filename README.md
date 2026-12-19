@@ -32,6 +32,8 @@ Each checkbox shows how many items are in that category. Categories the game def
 
 Click **Estimated value (credits)** or use **Sort by value** to sort highest first. Activate it again for lowest first. Unavailable estimates stay at the bottom in both directions.
 
+Click **Location** or use **Sort by location** to group items that are in the same place, A to Z. Activate it again for Z to A. Within each location, items stay sorted by value, highest first. An arrow in the column heading shows the active sort.
+
 The finder requires Python with Tkinter (`python -m tkinter` checks whether it is available). It never writes to the save, so you do not need to quit the game to use it.
 
 ## Using the tools with a CrossOver bottle on macOS
