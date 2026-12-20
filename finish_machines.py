@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Finish in-progress Cryptographic Desequencer, 3D Printer, and DNA Manipulator jobs.
 
-Sets each working machine's saved progress to its target. The game itself then
+Sets each working machine's saved progress to one below its target (for
+example 124/125), the same state the game can save itself. The game then
 completes the job the next time the machine runs a cycle: overnight when you
 end the day, or immediately when you use a Turbo Booster on it. This lets the
 game create the output exactly as it normally would (keycards, printed parts
 with quality, DNA results). The machine still needs power for that cycle, and
-the Desequencer's output slot must be empty.
+the Desequencer's output slot must be empty. Jobs an older version of this
+script left at their full target are moved back to one below it.
 
 Hydroponics and the Ammo Press are listed but left alone, because the game
 simulates each of their cycles (plant growth, individual rounds).
@@ -35,6 +37,7 @@ STATE_KEY = "MACHINE_STATE_TAG"
 STATE_WORKING = "STATE_WORKING"
 CURRENT_KEY = "MACHINE_PROGRESS_CURRENT_TAG"
 TARGET_KEY = "MACHINE_PROGRESS_TARGET_TAG"
+SPEED_KEY = "CURRENT_PROCESSING_SPEED_TAG"
 DESEQUENCER = "desequencer"
 DESEQUENCER_STATE_KEY = "DESEQUENCER_STATE_TAG"
 DESEQUENCER_WORKING = "STATE_DESEQUENCING"
@@ -59,12 +62,17 @@ class Finish:
     target: int
     card: tuple[int, int, str, str] | None
 
+    @property
+    def ready(self):
+        return self.target - 1
+
 
 @dataclass(frozen=True)
 class Skipped:
     field: str
     index: int
     label: str
+    reason: str
 
 
 def tag_value(item, key, label):
@@ -105,7 +113,7 @@ def desequencer_card(items, machine, current, target, label):
         card = items[child]
         description = card.get("shortDescription")
         if LOCKED_TAG in card["_keys"] and isinstance(description, str) and len(pattern.findall(description)) == 1:
-            cards.append((child, card["uniqueId"], description, pattern.sub(f"{target}/{target}", description)))
+            cards.append((child, card["uniqueId"], description, pattern.sub(f"{target - 1}/{target}", description)))
     return cards[0] if len(cards) == 1 else None
 
 
@@ -125,13 +133,17 @@ def plan_finishes(store):
         if not working:
             continue
         if identifier not in SUPPORTED_MACHINES:
-            skipped.append(Skipped(field, index, label))
+            skipped.append(Skipped(field, index, label, "the game simulates each of its cycles, so it is left to finish normally"))
             continue
         _, current = int_tag(item, CURRENT_KEY, label)
         _, target = int_tag(item, TARGET_KEY, label)
         if target <= 0:
             raise ValueError(f"{label}: invalid saved target {target}.")
-        if current >= target:
+        if current == target - 1:
+            continue
+        speed = int_tag(item, SPEED_KEY, label)[1] if SPEED_KEY in item["_keys"] else 0
+        if speed < 1:
+            skipped.append(Skipped(field, index, label, f"processing speed {speed} would never reach the target"))
             continue
         progress_keys, card = (CURRENT_KEY,), None
         if identifier == DESEQUENCER:
@@ -168,7 +180,7 @@ def edit_save(raw, before, finishes):
             matches = list(int_value_pattern(key).finditer(segment))
             if len(matches) != 1 or int(matches[0].group(2)) != finish.current:
                 raise ValueError(f"{finish.label}: could not uniquely locate {key}.")
-            segment = segment[:matches[0].start(2)] + str(finish.target) + segment[matches[0].end(2):]
+            segment = segment[:matches[0].start(2)] + str(finish.ready) + segment[matches[0].end(2):]
             value_index = before_items[(finish.field, finish.index)]["_keys"].index(key)
             expected.add(item_path + ("_values", value_index, "valueInt"))
         raw = raw[:start] + segment + raw[end:]
@@ -189,7 +201,7 @@ def edit_save(raw, before, finishes):
         raise ValueError(f"Unexpected or missing save change at {next(iter(difference))}.")
     remaining, _ = plan_finishes(after["playerStore"]["value"])
     if remaining:
-        raise ValueError(f"{remaining[0].label}: progress still below target.")
+        raise ValueError(f"{remaining[0].label}: progress is not one below its target.")
     return raw
 
 
@@ -215,25 +227,24 @@ def main():
         holders = holder_chains(store)
         print(f"Save: {path}")
         for skip in skipped:
-            print(f"  Skipped {skip.label} [{location(holders, skip.field, skip.index)}]: "
-                  "the game simulates each of its cycles, so it is left to finish normally.")
+            print(f"  Skipped {skip.label} [{location(holders, skip.field, skip.index)}]: {skip.reason}.")
         if not finishes:
-            print("No supported machines have unfinished jobs.")
+            print("No supported machines need their progress changed.")
             return
 
         edited = edit_save(raw, before, finishes).encode("utf-8")
         for finish in finishes:
             print(f"  {finish.label} [{location(holders, finish.field, finish.index)}]: "
-                  f"progress {finish.current}/{finish.target} -> {finish.target}/{finish.target}")
+                  f"progress {finish.current}/{finish.target} -> {finish.ready}/{finish.target}")
 
         if args.dry_run:
-            print(f"Dry run: {len(finishes)} machine(s) would be finished. No files written.")
+            print(f"Dry run: {len(finishes)} machine(s) would be set one cycle from done. No files written.")
             return
         backup = write_save(path, args.backup_dir, original, edited, backup_label="finish_machines")
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
         raise SystemExit(f"Finish machines failed: {error}") from None
 
-    print(f"Finished {len(finishes)} machine job(s) and verified the save.")
+    print(f"Set {len(finishes)} machine job(s) one cycle from done and verified the save.")
     print("They complete on the machine's next cycle: end the day, or use a Turbo Booster on the machine.")
     print("The machine needs power for that cycle, and the Desequencer's output slot must be empty.")
     print(f"Backup: {backup}")
