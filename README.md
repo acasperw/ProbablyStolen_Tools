@@ -21,7 +21,11 @@ python inventory_finder.py
 
 The finder opens slot 0 by default. Use **Open save...** or `--save <path>` to browse another save, and **Reload** to pick up changes after the game saves. On CrossOver, set `USERPROFILE` as shown below or open the save manually.
 
-Type in **Search categories** (`Alt+S`) to narrow the checkbox list, then check one or more categories. An item appears once if it matches **any** checked category. Searching does not clear checked categories; **Clear selection** shows all items again. Results show the item name, estimated value, saved categories, and location, including containers. The estimate uses the game's saved per-unit `unitValue` multiplied by `unitCount`; it is not a guaranteed sale offer. If either saved value is missing, the finder shows **Unavailable** rather than substituting the base value. The finder leaves out sold items, vending stock, and the game's internal save bags.
+Type in **Search categories** (`Alt+S`) to narrow the checkbox list, then check one or more categories. An item appears once if it matches **any** checked category. Searching does not clear checked categories; **Clear selection** shows all items again.
+
+Type in **Search items** (`Alt+I`) to show only items whose name contains the text, for example "scrap" finds Scrap Metal. Matching ignores case, and with several words each word must appear somewhere in the name. The item search combines with any checked categories. Press `Esc` in the box or use **Clear search** to empty it.
+
+Results show the item name, estimated value, saved categories, and location, including containers. The estimate uses the game's saved per-unit `unitValue` multiplied by `unitCount`; it is not a guaranteed sale offer. If either saved value is missing, the finder shows **Unavailable** rather than substituting the base value. The finder leaves out sold items, vending stock, and the game's internal save bags.
 
 Two finder-only filters appear in the alphabetical category list when your save has matching items. They are not game categories and do not change the save:
 

@@ -113,8 +113,13 @@ def sort_by_value(items, descending):
     items.sort(key=lambda item: (item.estimated_value is None, (item.estimated_value or 0) * direction))
 
 
-def matching_items(items, selected, *, sort_by=None, descending=False):
-    matches = [item for item in items if not selected or selected.intersection(item.filters)]
+def matching_items(items, selected, *, name_search="", sort_by=None, descending=False):
+    search_words = name_search.casefold().split()
+    matches = [
+        item for item in items
+        if (not selected or selected.intersection(item.filters))
+        and all(word in item.name.casefold() for word in search_words)
+    ]
     if sort_by == "value":
         sort_by_value(matches, descending)
     elif sort_by == "location":
@@ -133,6 +138,7 @@ class InventoryFinder:
         self.sort_by: str | None = None
         self.sort_descending = False
         self.search = tk.StringVar()
+        self.item_search = tk.StringVar()
         self.save_status = tk.StringVar(value="No save loaded")
         self.result_status = tk.StringVar()
         self.category_status = tk.StringVar()
@@ -183,9 +189,19 @@ class InventoryFinder:
         results = ttk.Frame(body)
         results.grid(row=0, column=1, sticky="nsew")
         results.columnconfigure(0, weight=1)
-        results.rowconfigure(1, weight=1)
+        results.rowconfigure(2, weight=1)
+        item_search_bar = ttk.Frame(results)
+        item_search_bar.grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        item_search_bar.columnconfigure(1, weight=1)
+        ttk.Label(item_search_bar, text="Search items (Alt+I)", underline=7).grid(row=0, column=0, padx=(0, 6))
+        self.item_search_entry = ttk.Entry(item_search_bar, textvariable=self.item_search)
+        self.item_search_entry.grid(row=0, column=1, sticky="ew")
+        self.item_search_entry.bind("<Escape>", lambda event: self.item_search.set(""))
+        root.bind("<Alt-i>", lambda event: self.item_search_entry.focus_set())
+        ttk.Button(item_search_bar, text="Clear search", command=lambda: self.item_search.set("")).grid(
+            row=0, column=2, padx=(8, 0))
         results_toolbar = ttk.Frame(results)
-        results_toolbar.grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        results_toolbar.grid(row=1, column=0, sticky="ew", pady=(0, 4))
         sort_buttons = ttk.Frame(results_toolbar)
         sort_buttons.pack(side="right")
         ttk.Button(sort_buttons, text="Sort by value", command=lambda: self.toggle_sort("value")).pack(side="left")
@@ -194,7 +210,7 @@ class InventoryFinder:
         ttk.Label(results_toolbar, textvariable=self.result_status).pack(side="left")
         columns = ("item", "estimated_value", "categories", "location")
         self.table = ttk.Treeview(results, columns=columns, show="headings", selectmode="browse")
-        self.table.grid(row=1, column=0, sticky="nsew")
+        self.table.grid(row=2, column=0, sticky="nsew")
         self.headings = dict(zip(columns, ("Item", "Estimated value (credits)", "Categories", "Location")))
         for column, width in zip(columns, (200, 150, 230, 200)):
             self.table.heading(column, text=self.headings[column])
@@ -202,12 +218,13 @@ class InventoryFinder:
         self.table.heading("estimated_value", command=lambda: self.toggle_sort("value"))
         self.table.heading("location", command=lambda: self.toggle_sort("location"))
         vertical = ttk.Scrollbar(results, orient="vertical", command=self.table.yview)
-        vertical.grid(row=1, column=1, sticky="ns")
+        vertical.grid(row=2, column=1, sticky="ns")
         horizontal = ttk.Scrollbar(results, orient="horizontal", command=self.table.xview)
-        horizontal.grid(row=2, column=0, sticky="ew")
+        horizontal.grid(row=3, column=0, sticky="ew")
         self.table.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
 
         self.search.trace_add("write", self.filter_categories)
+        self.item_search.trace_add("write", lambda *_: self.update_results())
         self.filter_categories()
         self.update_results()
         self.reload()
@@ -329,13 +346,17 @@ class InventoryFinder:
 
     def update_results(self):
         selected = self.selected_categories()
-        matches = matching_items(self.items, selected, sort_by=self.sort_by, descending=self.sort_descending)
+        name_search = self.item_search.get().strip()
+        matches = matching_items(
+            self.items, selected, name_search=name_search, sort_by=self.sort_by, descending=self.sort_descending)
         self.table.delete(*self.table.get_children())
         for item in matches:
             categories = ", ".join(readable_label(category) for category in item.categories) or "Uncategorized"
             value = "Unavailable" if item.estimated_value is None else f"{item.estimated_value:,}"
             self.table.insert("", "end", values=(item.name, value, categories, item.location))
         scope = f"{len(selected)} categories selected" if selected else "all categories"
+        if name_search:
+            scope += f', name contains "{name_search}"'
         status = f"{len(matches)} of {len(self.items)} items ({scope})"
         if self.sort_by == "value":
             status += f" | Value: {'high to low' if self.sort_descending else 'low to high'}"
