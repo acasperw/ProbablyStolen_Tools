@@ -3,6 +3,7 @@
 These Python tools work with *Probably Stolen* saves:
 
 - `inventory_finder.py` opens a read-only inventory browser with searchable category checkboxes, including Chip and Uncategorized filters.
+- `show_events.py` lists today's market and news events and the events already queued for later days, including secret ones the game hasn't announced yet.
 - `add_credits.py` adds or removes credits.
 - `upgrade_water.py` upgrades eligible bottles, pitchers, jugs, and water tanks to High-Quality Water (or Pure Water with `--pure-water`). Add `--fill-containers` to also fill them, including empty ones, to full capacity.
 - `recharge_cells.py` fills standard, Mk. II, and self-charging energy cells to their saved capacity, whether loose or installed. It also repairs stale charge sprites, including on cells already filled by an older version. It leaves sold cells and disposable batteries alone.
@@ -39,6 +40,23 @@ Click **Estimated value (credits)** or use **Sort by value** to sort highest fir
 Click **Location** or use **Sort by location** to group items that are in the same place, A to Z. Activate it again for Z to A. Within each location, items stay sorted by value, highest first. An arrow in the column heading shows the active sort.
 
 The finder requires Python with Tkinter (`python -m tkinter` checks whether it is available). It never writes to the save, so you do not need to quit the game to use it.
+
+## Showing current and upcoming events
+
+```text
+python show_events.py
+```
+
+The game rolls each day's events overnight and then saves, so the morning save already holds that day's events. The tool prints:
+
+- **Active today**: events running now, their days, and their price effects (for example `Weapon -35%`). The game adds these percentages to the market modifier of items with that tag.
+- **Queued for later days**: events the game has already scheduled, such as rent, tips from clients, and faction operations, with how many days until each starts.
+
+The **shown** column says where the game shows the event to you. Active events appear in the newspaper unless the game hides them there (rent, for example), and on the calendar unless they are flavor-only news. Queued events appear on the calendar only after you've been told about them; ones marked **not yet (secret until it starts)**, such as secret faction operations, are revealed when they begin.
+
+Most random events are not queued. The game rolls for them each morning and they start immediately, so no save shows them in advance.
+
+Add `--descriptions` to print each event's news text, `--cooldowns` to list how many days remain before each recent event can happen again, and `--save <path>` to read another save. The tool only reads the save, so the game can stay open.
 
 ## Using the tools with a CrossOver bottle on macOS
 
