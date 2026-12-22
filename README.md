@@ -26,7 +26,9 @@ Type in **Search categories** (`Alt+S`) to narrow the checkbox list, then check 
 
 Type in **Search items** (`Alt+I`) to show only items whose name contains the text, for example "scrap" finds Scrap Metal. Matching ignores case, and with several words each word must appear somewhere in the name. The item search combines with any checked categories. Press `Esc` in the box or use **Clear search** to empty it.
 
-Results show the item name, estimated value, saved categories, and location, including containers. The estimate uses the game's saved per-unit `unitValue` multiplied by `unitCount`; it is not a guaranteed sale offer. If either saved value is missing, the finder shows **Unavailable** rather than substituting the base value. The finder leaves out sold items, vending stock, and the game's internal save bags.
+Results show the item name, saved purchase price, estimated value, saved categories, and location, including containers. The purchase price is the game's saved bought-at price; it shows **Unavailable** when no price is saved and may be the same for different items. The estimate uses the game's saved per-unit `unitValue` multiplied by `unitCount`; it is not a guaranteed sale offer. If either saved value is missing, the finder shows **Unavailable** rather than substituting the base value. The finder leaves out sold items, vending stock, and the game's internal save bags.
+
+For Immunivax Injectors, **Actual condition** shows the saved true condition, such as Genuine, Counterfeit, or Unusable, even if the game shows a different label. If no condition is saved, it shows **Unavailable**. Other items leave this column blank. This reveals hidden information but does not change the save or the in-game label.
 
 Two finder-only filters appear in the alphabetical category list when your save has matching items. They are not game categories and do not change the save:
 

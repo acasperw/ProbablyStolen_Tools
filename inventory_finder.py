@@ -14,6 +14,9 @@ CHIP_FILTER = "finder:chip"
 UNCATEGORIZED_FILTER = "finder:uncategorized"
 FINDER_FILTER_LABELS = {CHIP_FILTER: "Chip", UNCATEGORIZED_FILTER: "Uncategorized"}
 CHIP_NAME = re.compile(r"\bchip\b", re.IGNORECASE)
+IMMUNIVAX_IDENTIFIER = "large_purple_injector"
+INJECTOR_CONDITION_CATEGORY = "CATEGORY_GENUINE_INJECTOR"
+PURCHASE_PRICE_TAG = "BOUGHT_PRICE_TAG"
 
 # The game's TypeHelper.ALL_TYPES_LIST with its English labels. The game's English table
 # has no labels for MODIFIED_SEED or SECURITY_SUPPLY; "Security Supply" is the game's fallback.
@@ -45,6 +48,8 @@ class InventoryItem:
     location: str
     estimated_value: int | None
     filters: tuple[str, ...] = ()
+    actual_condition: str = ""
+    purchase_price: int | None = None
 
 
 def item_estimated_value(item):
@@ -55,6 +60,21 @@ def item_estimated_value(item):
     if type(unit_value) is not int or type(unit_count) is not int or unit_count < 0:
         raise ValueError(f"{item.get('name', 'Item')}: invalid saved estimated value.")
     return unit_value * unit_count
+
+
+def item_purchase_price(item):
+    keys = item.get("_keys", [])
+    if PURCHASE_PRICE_TAG not in keys:
+        return None
+    values = item.get("_values", [])
+    label = item.get("name", "Item")
+    if not isinstance(keys, list) or not isinstance(values, list) or len(keys) != len(values) or keys.count(PURCHASE_PRICE_TAG) != 1:
+        raise ValueError(f"{label}: invalid saved purchase price tag.")
+    value = values[keys.index(PURCHASE_PRICE_TAG)]
+    if (not isinstance(value, dict) or value.get("<identifier>k__BackingField") != PURCHASE_PRICE_TAG
+            or type(value.get("valueInt")) is not int or value["valueInt"] < 0):
+        raise ValueError(f"{label}: invalid saved purchase price.")
+    return value["valueInt"]
 
 
 def readable_label(identifier):
@@ -80,8 +100,21 @@ def load_inventory(path):
 
     owned_store = {field: value for field, value in store.items() if field not in VENDING_FIELDS | {SOLD_FIELD}}
     holders = holder_chains(owned_store)
+    owned_items = list(iter_items(owned_store))
+    injector_ids = {item["uniqueId"] for _, _, item in owned_items if item["identifier"] == IMMUNIVAX_IDENTIFIER}
+    injector_conditions = {}
+    for feature in store.get("savedItemFeatureList", []):
+        if (feature.get("category") == INJECTOR_CONDITION_CATEGORY
+                and feature.get("parentItemUniqueId") in injector_ids):
+            uid = feature["parentItemUniqueId"]
+            if uid in injector_conditions:
+                raise ValueError(f"Injector #{uid}: multiple saved conditions.")
+            condition = feature.get("realCondition")
+            if not isinstance(condition, dict) or not isinstance(condition.get("display"), str) or not condition["display"]:
+                raise ValueError(f"Injector #{uid}: invalid actual condition.")
+            injector_conditions[uid] = condition["display"]
     items = []
-    for field, index, item in iter_items(owned_store):
+    for field, index, item in owned_items:
         categories = item["itemTypes"]
         if not isinstance(categories, list) or not all(isinstance(category, str) and category for category in categories):
             raise ValueError(f"{field} item {index}: invalid category list.")
@@ -96,6 +129,8 @@ def load_inventory(path):
         items.append(InventoryItem(
             item["name"], categories, " > ".join(location), item_estimated_value(item),
             item_filters(item["name"], categories),
+            injector_conditions.get(item["uniqueId"], "Unavailable") if item["identifier"] == IMMUNIVAX_IDENTIFIER else "",
+            item_purchase_price(item),
         ))
     return sorted(items, key=lambda item: (item.name.casefold(), item.location.casefold()))
 
@@ -208,11 +243,12 @@ class InventoryFinder:
         ttk.Button(sort_buttons, text="Sort by location", command=lambda: self.toggle_sort("location")).pack(
             side="left", padx=(8, 0))
         ttk.Label(results_toolbar, textvariable=self.result_status).pack(side="left")
-        columns = ("item", "estimated_value", "categories", "location")
+        columns = ("item", "actual_condition", "purchase_price", "estimated_value", "categories", "location")
         self.table = ttk.Treeview(results, columns=columns, show="headings", selectmode="browse")
         self.table.grid(row=2, column=0, sticky="nsew")
-        self.headings = dict(zip(columns, ("Item", "Estimated value (credits)", "Categories", "Location")))
-        for column, width in zip(columns, (200, 150, 230, 200)):
+        self.headings = dict(zip(columns, ("Item", "Actual condition", "Purchase price (credits)",
+                                           "Estimated value (credits)", "Categories", "Location")))
+        for column, width in zip(columns, (200, 130, 150, 150, 230, 200)):
             self.table.heading(column, text=self.headings[column])
             self.table.column(column, width=width, minwidth=100)
         self.table.heading("estimated_value", command=lambda: self.toggle_sort("value"))
@@ -353,7 +389,8 @@ class InventoryFinder:
         for item in matches:
             categories = ", ".join(readable_label(category) for category in item.categories) or "Uncategorized"
             value = "Unavailable" if item.estimated_value is None else f"{item.estimated_value:,}"
-            self.table.insert("", "end", values=(item.name, value, categories, item.location))
+            price = "Unavailable" if item.purchase_price is None else f"{item.purchase_price:,}"
+            self.table.insert("", "end", values=(item.name, item.actual_condition, price, value, categories, item.location))
         scope = f"{len(selected)} categories selected" if selected else "all categories"
         if name_search:
             scope += f', name contains "{name_search}"'
