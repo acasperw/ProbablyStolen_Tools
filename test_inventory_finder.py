@@ -3,7 +3,19 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from inventory_finder import load_inventory
+from inventory_finder import load_inventory, water_totals
+
+
+def water_container(uid, name, parts, capacity=750000):
+    item = inventory_item("bottled_water", uid, name)
+    tags = {"LIQUID_CONTAINER_CAPACITY": capacity, **{f"CURRENT_PART_{part}": amount for part, amount in parts.items()}}
+    item["_keys"] = list(tags)
+    item["_values"] = [{"<identifier>k__BackingField": key, "valueInt": value} for key, value in tags.items()]
+    return item
+
+
+def water_feature(uid, shown):
+    return {"parentItemUniqueId": uid, "category": "CATEGORY_WATER_PURITY", "fakeCondition": {"display": shown}}
 
 
 def inventory_item(identifier, uid, name):
@@ -73,6 +85,28 @@ class InventoryConditionsTests(unittest.TestCase):
             item["_values"] = values
             with self.subTest(values=values), self.assertRaises(ValueError):
                 self.load([item], [])
+
+    def test_water_is_graded_by_actual_purity_and_totalled(self):
+        items = [
+            water_container(1, "Pure bottle", {"WATER": 9990, "HEAVY_METAL": 10}),
+            water_container(2, "Mislabelled bottle", {"WATER": 9899, "HEAVY_METAL": 101}),
+            water_container(3, "Basewater jug", {"WATER": 98000, "HEAVY_METAL": 2000}),
+            water_container(4, "Murky bottle", {"WATER": 3499, "HEAVY_METAL": 6501}),
+            water_container(5, "Empty bottle", {}),
+            inventory_item("other", 6, "Not a container"),
+        ]
+        inventory = {item.name: item for item in self.load(items, [water_feature(2, "High-Quality Water")])}
+        self.assertEqual(inventory["Mislabelled bottle"].actual_condition, "Basewater")
+        self.assertEqual(inventory["Mislabelled bottle"].water.label, "High-Quality Water")
+        self.assertEqual(inventory["Empty bottle"].actual_condition, "Empty")
+        self.assertIsNone(inventory["Not a container"].water)
+        totals = {total.grade: (total.volume, [item.name for item in total.containers])
+                  for total in water_totals(inventory.values())}
+        self.assertEqual(totals, {
+            "Pure Water": (10000, ["Pure bottle"]), "High-Quality Water": (0, []),
+            "Basewater": (110000, ["Basewater jug", "Mislabelled bottle"]), "Ghostwater": (0, []),
+            "Rustwater": (0, []), "Gutterflow": (0, []), "Unknown Water": (10000, ["Murky bottle"]),
+        })
 
 
 if __name__ == "__main__":

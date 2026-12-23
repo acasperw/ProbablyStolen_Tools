@@ -9,6 +9,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from save_common import DEFAULT_SAVE, SOLD_FIELD, VENDING_FIELDS, holder_chains, iter_items, parse_save
+from upgrade_water import (CAPACITY_KEY, UNKNOWN_WATER, WATER_CATEGORY, WATER_GRADES, container_capacity,
+                           liquid_parts, purity, water_grade)
 
 CHIP_FILTER = "finder:chip"
 UNCATEGORIZED_FILTER = "finder:uncategorized"
@@ -17,6 +19,8 @@ CHIP_NAME = re.compile(r"\bchip\b", re.IGNORECASE)
 IMMUNIVAX_IDENTIFIER = "large_purple_injector"
 INJECTOR_CONDITION_CATEGORY = "CATEGORY_GENUINE_INJECTOR"
 PURCHASE_PRICE_TAG = "BOUGHT_PRICE_TAG"
+EMPTY_WATER = "Empty"
+MICROLITRES_PER_LITRE = 1_000_000
 
 # The game's TypeHelper.ALL_TYPES_LIST with its English labels. The game's English table
 # has no labels for MODIFIED_SEED or SECURITY_SUPPLY; "Security Supply" is the game's fallback.
@@ -50,6 +54,53 @@ class InventoryItem:
     filters: tuple[str, ...] = ()
     actual_condition: str = ""
     purchase_price: int | None = None
+    water: "WaterContents | None" = None
+
+
+@dataclass(frozen=True)
+class WaterContents:
+    volume: int
+    capacity: int
+    grade: str
+    label: str
+
+
+@dataclass(frozen=True)
+class WaterGradeTotal:
+    grade: str
+    volume: int
+    containers: tuple[InventoryItem, ...]
+
+
+def item_water(item, feature):
+    if CAPACITY_KEY not in item.get("_keys", []):
+        return None
+    parts = liquid_parts(item)
+    capacity = container_capacity(item)
+    if any(type(amount) is not int or amount < 0 for amount in [*parts.values(), capacity]):
+        raise ValueError(f"{item.get('name', 'Item')}: invalid saved water volume.")
+    volume = sum(parts.values())
+    grade = water_grade(purity(parts)) if volume else EMPTY_WATER
+    label = feature.get("fakeCondition", {}).get("display", "") if volume and feature else ""
+    return WaterContents(volume, capacity, grade, label)
+
+
+def water_totals(items):
+    containers = {}
+    for item in items:
+        if item.water and item.water.volume:
+            containers.setdefault(item.water.grade, []).append(item)
+    grades = [grade for _, grade in WATER_GRADES] + [UNKNOWN_WATER] * (UNKNOWN_WATER in containers)
+    return [
+        WaterGradeTotal(grade, sum(item.water.volume for item in containers.get(grade, [])),
+                        tuple(sorted(containers.get(grade, []), key=lambda item: -item.water.volume)))
+        for grade in grades
+    ]
+
+
+def format_litres(volume):
+    centilitres = volume // (MICROLITRES_PER_LITRE // 100)
+    return f"{centilitres / 100:,.2f} L"
 
 
 def item_estimated_value(item):
@@ -113,6 +164,10 @@ def load_inventory(path):
             if not isinstance(condition, dict) or not isinstance(condition.get("display"), str) or not condition["display"]:
                 raise ValueError(f"Injector #{uid}: invalid actual condition.")
             injector_conditions[uid] = condition["display"]
+    water_features = {
+        feature.get("parentItemUniqueId"): feature for feature in store.get("savedItemFeatureList", [])
+        if feature.get("category") == WATER_CATEGORY
+    }
     items = []
     for field, index, item in owned_items:
         categories = item["itemTypes"]
@@ -126,11 +181,14 @@ def load_inventory(path):
             if not holder.endswith("save_bag")
         )
         categories = tuple(sorted(set(categories)))
+        water = item_water(item, water_features.get(item["uniqueId"]))
+        if item["identifier"] == IMMUNIVAX_IDENTIFIER:
+            actual_condition = injector_conditions.get(item["uniqueId"], "Unavailable")
+        else:
+            actual_condition = water.grade if water else ""
         items.append(InventoryItem(
             item["name"], categories, " > ".join(location), item_estimated_value(item),
-            item_filters(item["name"], categories),
-            injector_conditions.get(item["uniqueId"], "Unavailable") if item["identifier"] == IMMUNIVAX_IDENTIFIER else "",
-            item_purchase_price(item),
+            item_filters(item["name"], categories), actual_condition, item_purchase_price(item), water,
         ))
     return sorted(items, key=lambda item: (item.name.casefold(), item.location.casefold()))
 
@@ -177,6 +235,7 @@ class InventoryFinder:
         self.save_status = tk.StringVar(value="No save loaded")
         self.result_status = tk.StringVar()
         self.category_status = tk.StringVar()
+        self.water_status = tk.StringVar()
 
         root.title("Probably Stolen - Inventory Finder")
         root.geometry("1000x600")
@@ -190,10 +249,15 @@ class InventoryFinder:
         ttk.Button(toolbar, text="Reload", command=self.reload).pack(side="left", padx=8)
         ttk.Label(toolbar, textvariable=self.save_status).pack(side="left")
 
-        body = ttk.Frame(root, padding=(8, 0, 8, 8))
-        body.grid(row=1, column=0, sticky="nsew")
+        self.notebook = ttk.Notebook(root)
+        self.notebook.grid(row=1, column=0, sticky="nsew", padx=8, pady=(0, 8))
+        self.notebook.enable_traversal()
+        body = ttk.Frame(self.notebook, padding=8)
+        self.notebook.add(body, text="Items")
         body.columnconfigure(1, weight=1)
         body.rowconfigure(0, weight=1)
+        self.items_tab = body
+        self.build_water_tab()
 
         filters = ttk.LabelFrame(body, text="Categories (match any)", padding=8)
         filters.grid(row=0, column=0, sticky="ns", padx=(0, 8))
@@ -202,7 +266,7 @@ class InventoryFinder:
         ttk.Label(filters, text="Search categories (Alt+S)", underline=0).grid(row=0, column=0, sticky="w")
         self.search_entry = ttk.Entry(filters, textvariable=self.search, width=28)
         self.search_entry.grid(row=1, column=0, sticky="ew", pady=(2, 6))
-        root.bind("<Alt-s>", lambda event: self.search_entry.focus_set())
+        root.bind("<Alt-s>", lambda event: self.focus_items_widget(self.search_entry))
         ttk.Label(filters, textvariable=self.category_status).grid(row=2, column=0, sticky="w")
 
         self.category_canvas = tk.Canvas(filters, width=235, highlightthickness=0, takefocus=False)
@@ -232,7 +296,7 @@ class InventoryFinder:
         self.item_search_entry = ttk.Entry(item_search_bar, textvariable=self.item_search)
         self.item_search_entry.grid(row=0, column=1, sticky="ew")
         self.item_search_entry.bind("<Escape>", lambda event: self.item_search.set(""))
-        root.bind("<Alt-i>", lambda event: self.item_search_entry.focus_set())
+        root.bind("<Alt-i>", lambda event: self.focus_items_widget(self.item_search_entry))
         ttk.Button(item_search_bar, text="Clear search", command=lambda: self.item_search.set("")).grid(
             row=0, column=2, padx=(8, 0))
         results_toolbar = ttk.Frame(results)
@@ -265,6 +329,48 @@ class InventoryFinder:
         self.update_results()
         self.reload()
         self.search_entry.focus_set()
+
+    def build_water_tab(self):
+        tab = ttk.Frame(self.notebook, padding=8)
+        self.notebook.add(tab, text="Water", underline=0)
+        tab.columnconfigure(0, weight=1)
+        tab.rowconfigure(1, weight=1)
+        ttk.Label(tab, textvariable=self.water_status, wraplength=900).grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
+        columns = ("volume", "containers", "label", "location")
+        self.water_table = ttk.Treeview(tab, columns=columns, show="tree headings", selectmode="browse")
+        self.water_table.grid(row=1, column=0, sticky="nsew")
+        self.water_table.heading("#0", text="Grade / container")
+        self.water_table.column("#0", width=260, minwidth=160)
+        for column, heading, width in zip(columns, ("Volume", "Containers", "Labelled as", "Location"),
+                                          (110, 90, 200, 260)):
+            self.water_table.heading(column, text=heading)
+            self.water_table.column(column, width=width, minwidth=80, anchor="e" if column == "volume" else "w")
+        scrollbar = ttk.Scrollbar(tab, orient="vertical", command=self.water_table.yview)
+        scrollbar.grid(row=1, column=1, sticky="ns")
+        self.water_table.configure(yscrollcommand=scrollbar.set)
+
+    def update_water(self):
+        self.water_table.delete(*self.water_table.get_children())
+        totals = water_totals(self.items)
+        for total in totals:
+            parent = self.water_table.insert(
+                "", "end", text=total.grade, open=bool(total.containers),
+                values=(format_litres(total.volume), len(total.containers), "", ""))
+            for item in total.containers:
+                self.water_table.insert(parent, "end", text=item.name, values=(
+                    format_litres(item.water.volume), "", item.water.label, item.location))
+        containers = [item for item in self.items if item.water]
+        filled = sum(1 for item in containers if item.water.volume)
+        total_volume = sum(total.volume for total in totals)
+        free = sum(max(item.water.capacity - item.water.volume, 0) for item in containers)
+        self.water_status.set(
+            f"{format_litres(total_volume)} of water in {filled} containers, graded by actual purity. "
+            f"{len(containers) - filled} empty containers; {format_litres(free)} free capacity in total.")
+
+    def focus_items_widget(self, widget):
+        self.notebook.select(self.items_tab)
+        widget.focus_set()
 
     def open_save(self):
         path = filedialog.askopenfilename(
@@ -309,6 +415,7 @@ class InventoryFinder:
             self.empty_categories[category] = label
         self.filter_categories()
         self.update_results()
+        self.update_water()
 
     def bind_category_wheel(self, widget):
         widget.bind("<MouseWheel>", lambda event: self.category_canvas.yview_scroll(

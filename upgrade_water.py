@@ -44,10 +44,18 @@ from save_common import running_game_processes, structural_diffs
 
 WATER_CATEGORY = "CATEGORY_WATER_PURITY"
 HQ_IDENTIFIER = "High-Quality Water"
-HQ_MIN, HQ_MAX = 9900, 9989
 PURE_IDENTIFIER = "Pure Water"
-PURE_MIN = 9990
-PURE_MAX = 10000
+UNKNOWN_WATER = "Unknown Water"
+# Purity is WATER parts per 10,000 of all liquid parts (9900 = 99%), as in WaterHelper.GetWaterPurity.
+PURITY_SCALE = 10000
+# WaterFeatureHelper.WATER_PURITIES: each grade's minimum purity, best first, with its English label.
+WATER_GRADES = (
+    (9990, PURE_IDENTIFIER), (9900, HQ_IDENTIFIER), (9800, "Basewater"),
+    (9600, "Ghostwater"), (9000, "Rustwater"), (3500, "Gutterflow"),
+)
+GRADE_MINIMUMS = {grade: minimum for minimum, grade in WATER_GRADES}
+PURE_MIN, PURE_MAX = GRADE_MINIMUMS[PURE_IDENTIFIER], PURITY_SCALE
+HQ_MIN, HQ_MAX = GRADE_MINIMUMS[HQ_IDENTIFIER], PURE_MIN - 1
 PART_PREFIX = "CURRENT_PART_"
 CAPACITY_KEY = "LIQUID_CONTAINER_CAPACITY"
 LABEL_KEYS = ("publicDisplay", "actualDisplay", "fakeCondition", "realCondition")
@@ -59,7 +67,7 @@ STORAGE_HOLDER_IDENTIFIER = re.compile(r"(save_bag|storage_bay|storage_bay_large
 FALLBACK_HQ_CONDITION = {
     "display": HQ_IDENTIFIER, "identifier": HQ_IDENTIFIER, "modValue": 50, "modValueDisplay": 0,
     "isTransformative": False, "category": WATER_CATEGORY, "hiddenAsPublic": False,
-    "customValue": 9900, "onActivateActionId": None, "compareValue": 0,
+    "customValue": HQ_MIN, "onActivateActionId": None, "compareValue": 0,
 }
 FALLBACK_TEMPLATE = {
     "source": "built-in fallback",
@@ -73,7 +81,11 @@ FALLBACK_TEMPLATE = {
 
 def purity(parts):
     total = sum(parts.values())
-    return parts.get("WATER", 0) * 10000 // total if total else None
+    return parts.get("WATER", 0) * PURITY_SCALE // total if total else None
+
+
+def water_grade(water_purity):
+    return next((grade for minimum, grade in WATER_GRADES if water_purity >= minimum), UNKNOWN_WATER)
 
 
 def item_kv(item):
@@ -121,7 +133,7 @@ def scaled_mix(template_parts, all_part_names, total, target_purity=None):
         contaminant_total = sum(amount for name, amount in template_parts.items() if name != "WATER")
         if contaminant_total == 0:
             raise SystemExit("Template has no contaminant distribution; cannot build a target mix.")
-        target_contaminants = total - (target_purity * total + 9999) // 10000
+        target_contaminants = total - (target_purity * total + PURITY_SCALE - 1) // PURITY_SCALE
         assigned = 0
         for name, amount in template_parts.items():
             if name == "WATER":
