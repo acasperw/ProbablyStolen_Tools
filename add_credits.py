@@ -21,52 +21,16 @@ Usage:
 """
 import argparse
 import datetime
-import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
-USER_HOME = Path(os.environ["USERPROFILE"])
-DEFAULT_SAVE_DIR = USER_HOME / "AppData" / "LocalLow" / "Questing Goose Studio" / "Probably Stolen"
-DEFAULT_BACKUP_DIR = USER_HOME / "Documents" / "ProbablyStolen_SaveBackups"
+from save_common import DEFAULT_BACKUP_DIR, DEFAULT_SAVE_DIR, NUMERIC_KEY, object_span, parse_save
+from save_common import running_game_processes, structural_diffs
+
 INDEX_NAME = "saves_index.es3"
-NUMERIC_KEY = re.compile(r'([{,]\s*)(-?\d+)(\s*:)')
-
-
-def parse_save(text):
-    return json.loads(NUMERIC_KEY.sub(r'\1"\2"\3', text))
-
-
-def running_game_processes():
-    try:
-        out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError):
-        return []
-    names = [line.split('","')[0].strip('"') for line in out.splitlines()]
-    return [n for n in names if "probably" in n.lower()]
-
-
-def object_span(raw, start):
-    depth, in_string, i = 0, False, start
-    while True:
-        c = raw[i]
-        if in_string:
-            if c == "\\":
-                i += 1
-            elif c == '"':
-                in_string = False
-        elif c == '"':
-            in_string = True
-        elif c == "{":
-            depth += 1
-        elif c == "}":
-            depth -= 1
-            if depth == 0:
-                return start, i + 1
-        i += 1
 
 
 def unique_match(pattern, text, context):
@@ -104,20 +68,6 @@ def edit_index(raw, slot, old_credit, new_cash):
     return raw[:start] + segment + raw[end:]
 
 
-def structural_diffs(a, b, path=()):
-    if type(a) is not type(b):
-        return [path]
-    if isinstance(a, dict):
-        if list(a) != list(b):
-            return [path]
-        return [d for k in a for d in structural_diffs(a[k], b[k], path + (k,))]
-    if isinstance(a, list):
-        if len(a) != len(b):
-            return [path]
-        return [d for i, (x, y) in enumerate(zip(a, b)) for d in structural_diffs(x, y, path + (i,))]
-    return [] if a == b else [path]
-
-
 def read_state(save, index, slot):
     store = save["playerStore"]["value"]
     stats = store["runStats"]
@@ -145,8 +95,8 @@ def verify(save_before, save_after, index_before, index_after, slot, amount, bef
         stats + ("netWorthByDay", len(save_before["playerStore"]["value"]["runStats"]["netWorthByDay"]) - 1),
     }
     allowed_index = {(f"preview_{slot}", "value", "credit")}
-    for name, diffs, allowed in (("save", structural_diffs(save_before, save_after), allowed_save),
-                                 ("index", structural_diffs(index_before, index_after), allowed_index)):
+    for name, diffs, allowed in (("save", structural_diffs(save_before, save_after, embedded_json=False), allowed_save),
+                                 ("index", structural_diffs(index_before, index_after, embedded_json=False), allowed_index)):
         unexpected = [p for p in diffs if p not in allowed]
         if unexpected:
             raise SystemExit(f"Unexpected {name} change at {unexpected[0]}; aborting.")

@@ -27,11 +27,9 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from recharge_cells import write_save
-from upgrade_water import DEFAULT_BACKUP_DIR, DEFAULT_SAVE, compact, holder_chains, inventory_item_span
-from upgrade_water import iter_items, parse_save, structural_diffs
+from save_common import DEFAULT_BACKUP_DIR, DEFAULT_SAVE, SOLD_FIELD, compact, holder_chains, inventory_item_span
+from save_common import iter_items, parse_save, structural_diffs, write_save
 
-SOLD_FIELD = "soldInvJSON"
 PROGRESS_MACHINE_TAG = "PROGRESS_TYPE_MACHINE_TAG"
 STATE_KEY = "MACHINE_STATE_TAG"
 STATE_WORKING = "STATE_WORKING"

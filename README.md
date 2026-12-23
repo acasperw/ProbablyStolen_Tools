@@ -12,6 +12,8 @@ These Python tools work with *Probably Stolen* saves:
 
 The editing tools make backups before changing saves. Start with `--dry-run` to see what would change without writing anything.
 
+Keep `save_common.py` alongside the command scripts; it provides their shared save helpers.
+
 The examples use `python`. If your system uses `python3` for Python 3, substitute `python3`.
 
 ## Finding inventory items by category

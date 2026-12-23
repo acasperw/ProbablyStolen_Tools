@@ -23,13 +23,11 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from recharge_cells import write_save
-from upgrade_water import DEFAULT_BACKUP_DIR, DEFAULT_SAVE, holder_chains, inventory_item_span
-from upgrade_water import iter_items, parse_save, structural_diffs
+from save_common import DEFAULT_BACKUP_DIR, DEFAULT_SAVE, SOLD_FIELD, holder_chains, inventory_item_span
+from save_common import iter_items, parse_save, structural_diffs, write_save
 
 STOLEN_TAG = "STOLEN_TAG"
 HEAT_KEY = "STOLEN_VALUE_INT"
-SOLD_FIELD = "soldInvJSON"
 KEYS_ARRAY_START = '\\"_keys\\":['
 STOLEN_KEY_ENTRY = re.compile(rf'\\"{STOLEN_TAG}\\",|,\\"{STOLEN_TAG}\\"(?=\]$)|^\\"{STOLEN_TAG}\\"(?=\]$)')
 STOLEN_VALUE_ENTRY = re.compile(

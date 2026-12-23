@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from upgrade_water import DEFAULT_SAVE, SOLD_FIELD, VENDING_FIELDS, holder_chains, iter_items, parse_save
+from save_common import DEFAULT_SAVE, SOLD_FIELD, VENDING_FIELDS, holder_chains, iter_items, parse_save
 
 CHIP_FILTER = "finder:chip"
 UNCATEGORIZED_FILTER = "finder:uncategorized"

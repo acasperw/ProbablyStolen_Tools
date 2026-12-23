@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from inventory_finder import readable_label
-from upgrade_water import DEFAULT_SAVE, parse_save
+from save_common import DEFAULT_SAVE, parse_save
 
 COSMETIC_EVENT_TYPE = 2
 

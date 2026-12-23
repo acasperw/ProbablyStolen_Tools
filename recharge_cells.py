@@ -14,18 +14,13 @@ Before writing, verifies a backup outside the save folder. Uses targeted
 replacements so the game's save format is preserved.
 """
 import argparse
-import csv
-import datetime
-import os
 import re
 import subprocess
-import sys
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from upgrade_water import DEFAULT_BACKUP_DIR, DEFAULT_SAVE, compact, holder_chains, inventory_item_span
-from upgrade_water import iter_items, parse_save, structural_diffs
+from save_common import DEFAULT_BACKUP_DIR, DEFAULT_SAVE, compact, holder_chains, inventory_item_span
+from save_common import iter_items, parse_save, structural_diffs, write_save
 
 CELL_TYPES = {
     "energy_credit": ("Energy Cell", "Items/items_tool", "battery100"),
@@ -124,49 +119,6 @@ def edit_save(raw, before, changes):
     if remaining:
         raise ValueError(f"{remaining[0].label}: charge or sprite still needs updating.")
     return raw
-
-
-def game_running():
-    exe = "Probably Stolen.exe"
-    result = subprocess.run(
-        ["tasklist.exe", "/FI", f"IMAGENAME eq {exe}", "/FO", "CSV", "/NH"],
-        capture_output=True, text=True, check=True,
-    )
-    return any(row and row[0].casefold() == exe.casefold() for row in csv.reader(result.stdout.splitlines()))
-
-
-def write_save(path, backup_dir, original, edited, backup_label="recharge"):
-    if sys.platform == "win32":
-        if game_running():
-            raise ValueError("Close Probably Stolen before writing the save.")
-    else:
-        print("Cannot check the game process on this platform. Probably Stolen must be closed.", file=sys.stderr)
-    backup_dir = backup_dir.resolve()
-    if backup_dir.is_relative_to(path.parent):
-        raise ValueError("The backup directory must be outside the save folder.")
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    backup = backup_dir / f"{path.stem}_before_{backup_label}_{stamp}{path.suffix}"
-    with backup.open("xb") as file:
-        file.write(original)
-    if backup.read_bytes() != original:
-        raise OSError("Backup verification failed; save not modified.")
-
-    temp = tempfile.NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False)
-    staged = Path(temp.name)
-    try:
-        with temp:
-            temp.write(edited)
-        if staged.read_bytes() != edited:
-            raise OSError("Staged save verification failed; save not modified.")
-        if path.read_bytes() != original:
-            raise ValueError("The save changed during processing; no edits were applied.")
-        os.replace(staged, path)
-    finally:
-        staged.unlink(missing_ok=True)
-    if path.read_bytes() != edited:
-        raise OSError(f"Post-write verification failed. Original save backup: {backup}")
-    return backup
 
 
 def main():

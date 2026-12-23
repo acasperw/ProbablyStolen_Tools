@@ -35,13 +35,12 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
-USER_HOME = Path(os.environ["USERPROFILE"])
-DEFAULT_SAVE = USER_HOME / "AppData" / "LocalLow" / "Questing Goose Studio" / "Probably Stolen" / "save_0.es3"
-DEFAULT_BACKUP_DIR = USER_HOME / "Documents" / "ProbablyStolen_SaveBackups"
+from save_common import DEFAULT_BACKUP_DIR, DEFAULT_SAVE, NUMERIC_KEY, SOLD_FIELD, VENDING_FIELDS
+from save_common import compact, holder_chains, inventory_item_span, iter_items, object_span, parse_save
+from save_common import running_game_processes, structural_diffs
 
 WATER_CATEGORY = "CATEGORY_WATER_PURITY"
 HQ_IDENTIFIER = "High-Quality Water"
@@ -51,13 +50,10 @@ PURE_MIN = 9990
 PURE_MAX = 10000
 PART_PREFIX = "CURRENT_PART_"
 CAPACITY_KEY = "LIQUID_CONTAINER_CAPACITY"
-SOLD_FIELD = "soldInvJSON"
-VENDING_FIELDS = {"vendingMachineInvJSON", "vendingFountainInvJSON"}
 LABEL_KEYS = ("publicDisplay", "actualDisplay", "fakeCondition", "realCondition")
 WATER_CONTAINER_IDENTIFIER = re.compile(r"(bottled_water|water_pitcher|water_jug|water_tank)$")
 # Anything holding an item that does not match this (a machine, a bay of machines, ...) excludes it.
 STORAGE_HOLDER_IDENTIFIER = re.compile(r"(save_bag|storage_bay|storage_bay_large|smuggler_bay|backpack)$")
-NUMERIC_KEY = re.compile(r'([{,]\s*)(-?\d+)(\s*:)')
 
 # Used only when the save has no High-Quality water left to copy from.
 FALLBACK_HQ_CONDITION = {
@@ -75,14 +71,6 @@ FALLBACK_TEMPLATE = {
 }
 
 
-def parse_save(text):
-    return json.loads(NUMERIC_KEY.sub(r'\1"\2"\3', text))
-
-
-def compact(value):
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
-
-
 def purity(parts):
     total = sum(parts.values())
     return parts.get("WATER", 0) * 10000 // total if total else None
@@ -96,46 +84,12 @@ def liquid_parts(item):
     return {k[len(PART_PREFIX):]: v["valueInt"] for k, v in item_kv(item).items() if k.startswith(PART_PREFIX)}
 
 
-def iter_items(store):
-    for field, value in store.items():
-        if field.endswith("InvJSON") and isinstance(value, str) and value:
-            for index, item in enumerate(json.loads(value).get("saveItems", [])):
-                yield field, index, item
-
-
-def holder_chains(store):
-    """Map (field, item_index) to the identifiers of the items containing it, innermost first."""
-    chains = {}
-    for field, value in store.items():
-        if not (field.endswith("InvJSON") and isinstance(value, str) and value):
-            continue
-        items = json.loads(value).get("saveItems", [])
-        parent_index = {child: index for index, item in enumerate(items) for child in item.get("childItems", [])}
-        for index in range(len(items)):
-            chain, current, seen = [], index, {index}
-            while current in parent_index and parent_index[current] not in seen:
-                current = parent_index[current]
-                seen.add(current)
-                chain.append(items[current]["identifier"])
-            chains[(field, index)] = chain
-    return chains
-
-
 def water_features(store):
     return {
         f["parentItemUniqueId"]: (i, f)
         for i, f in enumerate(store["savedItemFeatureList"])
         if f.get("category") == WATER_CATEGORY
     }
-
-
-def running_game_processes():
-    try:
-        out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError):
-        return []
-    names = [line.split('","')[0].strip('"') for line in out.splitlines()]
-    return [n for n in names if "probably" in n.lower()]
 
 
 def find_template(store, features):
@@ -294,36 +248,6 @@ def plan_changes(store, template, pure_water=False, fill=False):
     return plans, notes
 
 
-def string_value_span(raw, field):
-    marker = f'"{field}":"'
-    assert raw.count(marker) == 1, f"expected one {field}"
-    start = raw.index(marker) + len(marker)
-    i = start
-    while raw[i] != '"':
-        i += 2 if raw[i] == "\\" else 1
-    return start, i
-
-
-def object_span(raw, start):
-    depth, in_string, i = 0, False, start
-    while True:
-        c = raw[i]
-        if in_string:
-            if c == "\\":
-                i += 1
-            elif c == '"':
-                in_string = False
-        elif c == '"':
-            in_string = True
-        elif c == "{":
-            depth += 1
-        elif c == "}":
-            depth -= 1
-            if depth == 0:
-                return start, i + 1
-        i += 1
-
-
 def replace_once(text, old, new, context):
     if text.count(old) != 1:
         raise SystemExit(f"Could not uniquely locate {old[:60]!r} in {context}; aborting.")
@@ -351,22 +275,6 @@ def apply_feature_edit(raw, plan, template):
     return raw[:start] + segment + raw[end:]
 
 
-def inventory_item_span(raw, field, uid):
-    span_start, span_end = string_value_span(raw, field)
-    key = f'\\"uniqueId\\":{uid},'
-    body = raw[span_start:span_end]
-    if body.count(key) != 1:
-        raise SystemExit(f"Could not uniquely locate item {uid} in {field}; aborting.")
-    item_marker = '{\\"identifier\\":'
-    pos = body.index(key)
-    item_start = body.rfind(item_marker, 0, pos)
-    if item_start == -1:
-        raise SystemExit(f"Could not locate the start of item {uid} in {field}; aborting.")
-    next_item = body.find(item_marker, pos)
-    item_end = next_item if next_item != -1 else len(body)
-    return span_start + item_start, span_start + item_end
-
-
 def apply_liquid_edit(raw, plan):
     start, end = inventory_item_span(raw, plan["field"], plan["uid"])
     segment = raw[start:end]
@@ -377,25 +285,6 @@ def apply_liquid_edit(raw, plan):
         if count != 1:
             raise SystemExit(f"Could not locate {PART_PREFIX}{part} for item {plan['uid']}; aborting.")
     return raw[:start] + segment + raw[end:]
-
-
-def structural_diffs(a, b, path=()):
-    if isinstance(a, str) and isinstance(b, str) and a != b and a[:1] in "{[":
-        try:
-            return structural_diffs(json.loads(a), json.loads(b), path + ("<json>",))
-        except ValueError:
-            pass
-    if type(a) is not type(b):
-        return [path]
-    if isinstance(a, dict):
-        if list(a) != list(b):
-            return [path]
-        return [d for k in a for d in structural_diffs(a[k], b[k], path + (k,))]
-    if isinstance(a, list):
-        if len(a) != len(b):
-            return [path]
-        return [d for i, (x, y) in enumerate(zip(a, b)) for d in structural_diffs(x, y, path + (i,))]
-    return [] if a == b else [path]
 
 
 def verify(before, after, plans):
