@@ -355,7 +355,7 @@ class InventoryFinder:
         totals = water_totals(self.items)
         for total in totals:
             parent = self.water_table.insert(
-                "", "end", text=total.grade, open=bool(total.containers),
+                "", "end", text=total.grade, open=False,
                 values=(format_litres(total.volume), len(total.containers), "", ""))
             for item in total.containers:
                 self.water_table.insert(parent, "end", text=item.name, values=(
